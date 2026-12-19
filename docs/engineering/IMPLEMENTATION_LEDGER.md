@@ -112,7 +112,60 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 - Acceptance: concurrent charges never exceed budget; mutating tools not retried
   by default and are retried only with explicit opt-in; `reactor --help` works;
   full offline suite passes.
-- Test evidence: pending this batch.
+- Test evidence: **279 passed in 20.72s** (`uv run pytest -m "not network"`),
+  mypy strict clean (37 source files), ruff format/check clean. `reactor
+  --version` → `reactor 2.0.0`; `reactmcp --version` remains `reactmcp 2.0.0`.
+  Baseline CLI help 0.699s / ~5.2 MB RSS; import baseline 0.517s (core) and
+  0.565s (agent).
+- Commit: `c139d0c` (`feat(reactor): add product alias, atomic budget charges
+  and safe retry policy`).
+
+### Batch B — M2 persistence/memory foundation (in progress)
+
+- Requirement: local-first persistence for conversations, messages and personal
+  memory with WAL SQLite, FTS5 search, provenance, importance/confidence,
+  retention fields, export and deletion; file permissions restricted to owner.
+- Implementation:
+  - `src/reactmcp/personal/storage.py` — `PersonalStore`, schema migration
+    (`user_version = 1`), cascades, FTS5 triggers (insert/update/delete),
+    BM25 search, memory CRUD/update, export, `0600` file modes.
+  - `src/reactmcp/personal/__init__.py` — public exports.
+  - `tests/test_personal_storage.py` — persistence/restart, FTS search and
+    snippets, memory CRUD/update/delete, restart durability, cascade delete,
+    export JSON, invalid inputs, update validation.
+  - `docs/personal-storage.md` — data model, API, privacy/retention limits.
+- Acceptance: CRUD survives restart; FTS stays correct across updates/deletes;
+  export is valid JSON; invalid roles/kinds/values are rejected; full suite,
+  mypy strict and ruff pass.
+- Test evidence: **287 passed in 17.11s**; mypy strict clean (39 source files);
+  ruff format/check clean.
+- Commit: pending.
+
+### Batch C — M3 persistent task engine (in progress)
+
+- Requirement: durable scheduled/recurring tasks, transactional state
+  transitions, atomic claiming, bounded retries, approval gating, cooperative
+  cancellation, and safe crash recovery that never auto-repeats ambiguous side
+  effects.
+- Implementation:
+  - `src/reactmcp/personal/tasks.py` — `TaskStore` (schema v1 tasks/events,
+    atomic `UPDATE ... RETURNING` claims, retry/backoff, approval, pause,
+    cancel, explicit resume with side-effect guard, stale-lease recovery) and
+    `TaskEngine` (registered runners, bounded concurrency, runtime cap,
+    cancellation watchdog, recurring next-run computation).
+  - `src/reactmcp/personal/storage.py` — added canonical `iso_utc()`.
+  - `src/reactmcp/personal/__init__.py` — export task APIs.
+  - `tests/test_personal_tasks.py` — once, recurring interval + until, retry
+    backoff/max attempts, timeout → interrupted → explicit resume, approval
+    gate, pause/cancel, atomic claim/no double execution, stale-lease recovery
+    without auto-resume, daily/weekly scheduling.
+  - `docs/tasks.md` — schedules, states, recovery semantics, limitations.
+- Acceptance: recurring tasks chain correctly; failures retry then stop at
+  max attempts; timeouts are interrupted, not retried; approval blocks execution;
+  claims never duplicate; stale runs require explicit side-effect-aware resume.
+  Full suite, mypy strict and ruff pass.
+- Test evidence: **296 passed in 19.95s**; mypy strict clean (40 source files);
+  ruff format/check clean.
 - Commit: pending.
 
 ## 4. External blockers / notes
