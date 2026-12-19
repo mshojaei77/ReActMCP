@@ -194,6 +194,32 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 - Commit: `f03a8fe` (`feat(personal): add integration catalog and non-secret
   connection registry`).
 
+### Batch E — M2 chat/context/memory service (in progress)
+
+- Requirement: durable multi-turn conversations, bounded deterministic context
+  assembly, optional memory retrieval, persisted turns with provenance, and a
+  real adapter to the existing ReAct runtime; runner failures must not fabricate
+  replies and must leave a visible user turn.
+- Implementation:
+  - `src/reactmcp/personal/sessions.py` — `ChatService` (conversation creation,
+    history, `send`), `render_context` (bounded, truncation marker, memories
+    labeled as data), `TurnResult`.
+  - `src/reactmcp/personal/assistant.py` — `AgentTurnRunner` lazy config/runtime
+    loading, context-prepended goal, profile/budget passthrough, empty-answer
+    failure.
+  - `src/reactmcp/personal/__init__.py` — exports.
+  - `tests/test_personal_chat.py` — multi-turn history/memory provenance,
+    context truncation/limit, runner failure leaves no assistant reply, empty
+    input, conversation delete cascade, runtime prompt composition, empty-answer
+    failure.
+  - `docs/assistant-sessions.md` — turn flow, context policy, adapter and limits.
+- Acceptance: turns persist across calls; prior turns/memes influence context;
+  bounded context never silently exceeds budget; failures are visible; the
+  runtime adapter composes context correctly. Full suite/mypy/ruff pass.
+- Test evidence: **310 passed in 19.31s**; mypy strict clean (43 source files);
+  ruff format/check clean.
+- Commit: pending.
+
 ## 4. External blockers / notes
 
 - `gh` PR/issue listing is broken by a bundled-git permission error; use
