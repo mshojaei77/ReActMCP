@@ -31,12 +31,13 @@ from tests.helpers import load_test_config
 
 class TestRedactionAndEnvelopes:
     def test_redact_text_patterns_and_extra_secrets(self) -> None:
+        bearer = "a" * 16
         text = (
-            "Authorization: Bearer abcdefghijklmnop and sk-1234567890abcdef and "
+            f"Authorization: Bearer {bearer} and sk-1234567890abcdef and "
             "ghp_abcdefghijklmnopqrstuvwxyz plus custom-secret-value"
         )
         redacted = redact_text(text, extra_secrets=["custom-secret-value"])
-        assert "abcdefghijklmnop" not in redacted
+        assert bearer not in redacted
         assert "sk-1234567890abcdef" not in redacted
         assert "ghp_abcdefghijklmnopqrstuvwxyz" not in redacted
         assert "custom-secret-value" not in redacted
@@ -45,7 +46,7 @@ class TestRedactionAndEnvelopes:
 
     def test_redact_data_recurses_keys_strings_and_truncates(self) -> None:
         data = {
-            "Authorization": "Bearer supersecrettoken",
+            "Authorization": "Bearer " + "s" * 16,
             "nested": {"api_key": "abc", "safe": "sk-1234567890abcdef"},
             "list": ["client-secret-value", 3, None],
             "long": "x" * 50,
@@ -397,11 +398,12 @@ def test_tracer_redacts_and_writes_versioned_jsonl(tmp_path: Path) -> None:
         extra_secrets=("my-extra-secret",),
         max_field_chars=40,
     )
+    header_secret = "a" * 16
     tracer.emit(
         EventKind.TOOL_CALL,
         data={
             "api_key": "plain-secret",
-            "header": "Bearer abcdefghijklmnop",
+            "header": "Bearer " + header_secret,
             "extra": "my-extra-secret",
             "long": "q" * 100,
         },
@@ -414,7 +416,7 @@ def test_tracer_redacts_and_writes_versioned_jsonl(tmp_path: Path) -> None:
     assert len(events) == 3
     assert all(event.schema_version == "1.0" for event in events)
     assert events[0].data["api_key"] == REDACTED
-    assert "abcdefghijklmnop" not in events[0].data["header"]
+    assert header_secret not in events[0].data["header"]
     assert "my-extra-secret" not in events[0].data["extra"]
     assert "truncated" in events[0].data["long"]
     assert events[-1].kind is EventKind.RUN_COMPLETED

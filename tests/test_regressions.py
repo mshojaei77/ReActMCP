@@ -502,7 +502,7 @@ def test_regression_untrusted_output_is_enveloped_redacted_and_bounded() -> None
 
     redacted = redact_data(
         {
-            "Authorization": "Bearer abcdefghijklmnop",
+            "Authorization": "Bearer " + "a" * 16,
             "nested": {
                 "api_key": "plain-secret",
                 "note": f"token {secret}",
