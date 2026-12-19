@@ -79,7 +79,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 | --- | --- | --- | --- |
 | M0 | Stabilized and rebranded v2 foundation | **In progress** | This batch: ledger, CLI alias, atomic budget, retry safety, rebrand. Remaining: full quality-gate rerun, remaining hardening, desktop app. |
 | M1 | Installable desktop application (Tauri 2 + SolidJS) | Pending | Not started. No `desktop/` directory yet; Node 24 / Rust 1.78 toolchain present. |
-| M2 | Functional personalized assistant (chat, memory) | In progress | Storage/memory foundation, durable task engine and integration catalog verified; chat UI/IPC and end-to-end assistant loop not started. |
+| M2 | Functional personalized assistant (chat, memory) | In progress | Durable chat/context/memory service verified (310 tests); desktop UI/IPC, streaming, attachments and end-to-end model run not started. |
 | M3 | Persistent autonomous/proactive tasks | In progress | Durable task engine core (claims, retries, approvals, recovery) verified; scheduler integration/UI not started. |
 | M4 | Consumer MCP integrations/catalog | In progress | Catalog + non-secret connection registry verified; live OAuth/connectors and app UI not started. |
 | M5 | Browser and native computer use | Pending | Not started; OAuth/credentials may block live connectors. |
@@ -194,7 +194,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 - Commit: `f03a8fe` (`feat(personal): add integration catalog and non-secret
   connection registry`).
 
-### Batch E — M2 chat/context/memory service (in progress)
+### Batch E — M2 chat/context/memory service (verified)
 
 - Requirement: durable multi-turn conversations, bounded deterministic context
   assembly, optional memory retrieval, persisted turns with provenance, and a
@@ -213,12 +213,13 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
     input, conversation delete cascade, runtime prompt composition, empty-answer
     failure.
   - `docs/assistant-sessions.md` — turn flow, context policy, adapter and limits.
-- Acceptance: turns persist across calls; prior turns/memes influence context;
+- Acceptance: turns persist across calls; prior turns/memory influence context;
   bounded context never silently exceeds budget; failures are visible; the
   runtime adapter composes context correctly. Full suite/mypy/ruff pass.
 - Test evidence: **310 passed in 19.31s**; mypy strict clean (43 source files);
   ruff format/check clean.
-- Commit: pending.
+- Commit: `3103ed4` (`feat(personal): add durable chat sessions with bounded
+  memory context`).
 
 ## 4. External blockers / notes
 
