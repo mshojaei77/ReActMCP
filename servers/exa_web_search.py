@@ -1,162 +1,259 @@
+"""Exa web search MCP server.
 
-from mcp.server.fastmcp import FastMCP
-from dotenv import load_dotenv
-from typing import List
+Run over stdio (default)::
+
+    python servers/exa_web_search.py
+
+or over Streamable HTTP::
+
+    python servers/exa_web_search.py --transport streamable-http --port 8000
+
+Environment variables:
+    EXA_API_KEY       required Exa API key
+    EXA_TIMEOUT_SECONDS  optional request timeout (default 60)
+"""
+
+from __future__ import annotations
+
 import os
-from exa_py import Exa 
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
-load_dotenv(override=True)
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
+try:  # package import (tests, `python -m servers.exa_web_search`)
+    from servers.common import (
+        ToolError,
+        load_env,
+        redact_secret,
+        require_env,
+        run_server,
+        safe_error,
+    )
+except ImportError:  # direct script execution: `python servers/exa_web_search.py`
+    from common import (  # type: ignore[no-redef]
+        ToolError,
+        load_env,
+        redact_secret,
+        require_env,
+        run_server,
+        safe_error,
+    )
 
-mcp = FastMCP(
-    name="websearch", 
-    version="1.0.0",
-    description="Web search capability using Exa API that provides real-time internet search results. Supports both basic and advanced search with filtering options including domain restrictions, text inclusion requirements, and date filtering. Returns formatted results with titles, URLs, publication dates, and content summaries."
+load_env()
+
+DEFAULT_NUM_RESULTS = 5
+MAX_NUM_RESULTS = 100
+SUMMARY_QUERY = "Main points and key takeaways"
+
+mcp = MCPServer(
+    name="websearch",
+    description=(
+        "Web search capability using the Exa API with real-time results, domain filters, "
+        "required text and publication date filtering."
+    ),
+    version="2.0.0",
 )
 
-# Initialize the Exa client
-exa_api_key = os.getenv("EXA_API_KEY")
-exa = Exa(api_key=exa_api_key)
+_client_cache: dict[tuple[str, float], Any] = {}
 
-# Default search configuration
-websearch_config = {
-    "parameters": {
-        "default_num_results": 5,
-        "include_domains": []  # Empty list by default
-    }
-}
 
-@mcp.tool()
-async def search_web(query: str, num_results: int = None) -> str:
-    """Search the web using Exa API and return results as markdown formatted text.
-    
-    Args:
-        query: The search query
-        num_results: Optional number of results to return (overrides config)
-    
-    Returns:
-        Search results formatted in markdown
-    """
+def _get_client() -> Any:
     try:
-        # Use parameters from config
-        search_args = {
-            "num_results": num_results or websearch_config["parameters"]["default_num_results"]
-        }
-        
-        # Request summaries using search_and_contents instead of basic search
-        search_results = exa.search_and_contents(
-            query, 
-            summary={"query": "Main points and key takeaways"},
-            **search_args
-        )
-        
-        return format_search_results(search_results)
-    except Exception as e:
-        return f"An error occurred while searching with Exa: {e}"
+        from exa_py import AsyncExa
+    except ImportError as exc:  # pragma: no cover - depends on optional extra
+        raise ToolError(
+            "The exa-py package is required. Install it with: pip install 'exa-py'"
+        ) from exc
+    api_key = require_env("EXA_API_KEY", purpose="Exa web search")
+    timeout = float(os.getenv("EXA_TIMEOUT_SECONDS", "60"))
+    cache_key = (api_key, timeout)
+    client = _client_cache.get(cache_key)
+    if client is None:
+        client = AsyncExa(api_key=api_key, timeout=timeout)
+        _client_cache[cache_key] = client
+    return client
 
-@mcp.tool()
-async def advanced_search_web(
-    query: str, 
-    num_results: int = None, 
-    include_domains: List[str] = None, 
-    include_text: str = None,
-    max_age_days: int = None
+
+def resolve_num_results(num_results: int | None) -> int:
+    """Resolve an optional result count.
+
+    ``None`` selects the default; an explicit value (including ``0``) is
+    validated rather than silently replaced by the default.
+    """
+    if num_results is None:
+        return DEFAULT_NUM_RESULTS
+    if isinstance(num_results, bool) or not isinstance(num_results, int):
+        raise ToolError("num_results must be an integer")
+    if num_results < 1 or num_results > MAX_NUM_RESULTS:
+        raise ToolError(f"num_results must be between 1 and {MAX_NUM_RESULTS}")
+    return num_results
+
+
+def validate_include_text(include_text: str | None) -> list[str] | None:
+    if include_text is None:
+        return None
+    cleaned = include_text.strip()
+    if not cleaned:
+        raise ToolError("include_text must not be empty when provided")
+    return [cleaned]
+
+
+def resolve_start_date(max_age_days: int | None) -> str | None:
+    if max_age_days is None:
+        return None
+    if isinstance(max_age_days, bool) or not isinstance(max_age_days, int):
+        raise ToolError("max_age_days must be an integer")
+    if max_age_days < 1:
+        raise ToolError("max_age_days must be at least 1")
+    start = datetime.now(UTC) - timedelta(days=max_age_days)
+    return start.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def clean_domains(include_domains: list[str] | None) -> list[str] | None:
+    if include_domains is None:
+        return None
+    cleaned: list[str] = []
+    for domain in include_domains:
+        if not isinstance(domain, str):
+            raise ToolError("include_domains must be a list of domain names")
+        value = domain.strip().lower()
+        if not value:
+            continue
+        if any(ch in value for ch in " \t\r\n/\\") or "." not in value:
+            raise ToolError(f"Invalid domain in include_domains: {domain!r}")
+        cleaned.append(value)
+    if len(cleaned) != len(include_domains):
+        raise ToolError("include_domains entries must be non-empty domain names")
+    return cleaned or None
+
+
+def validate_query(query: str) -> str:
+    if not isinstance(query, str) or not query.strip():
+        raise ToolError("query must be a non-empty string")
+    return query.strip()
+
+
+async def _search(
+    *,
+    query: str,
+    num_results: int | None,
+    include_domains: list[str] | None,
+    include_text: str | None,
+    max_age_days: int | None,
 ) -> str:
-    """Advanced web search using Exa API with additional filtering options.
-    
-    Args:
-        query: The search query
-        num_results: Optional number of results to return (overrides config)
-        include_domains: List of domains to include in search results
-        include_text: Text that must be included in the search results
-        max_age_days: Maximum age of results in days
-        
-    Returns:
-        Search results formatted in markdown
-    """
+    cleaned_query = validate_query(query)
+    resolved_count = resolve_num_results(num_results)
+    domains = clean_domains(include_domains)
+    text_filter = validate_include_text(include_text)
+    start_date = resolve_start_date(max_age_days)
     try:
-        # Use parameters from config and override with provided parameters
-        search_args = {
-            "num_results": num_results or websearch_config["parameters"]["default_num_results"]
+        client = _get_client()
+        kwargs: dict[str, Any] = {
+            "num_results": resolved_count,
+            "contents": {"summary": {"query": SUMMARY_QUERY}},
         }
-        
-        # Add domain filters if specified
-        if include_domains:
-            search_args["include_domains"] = include_domains
-        elif websearch_config["parameters"]["include_domains"]:
-            search_args["include_domains"] = websearch_config["parameters"]["include_domains"]
-            
-        # Add include_text if specified
-        if include_text:
-            search_args["include_text"] = [include_text]
-            
-        # Add max age filter if specified
-        if max_age_days:
-            from datetime import datetime, timedelta
-            start_date = (datetime.now() - timedelta(days=max_age_days)).strftime("%Y-%m-%dT%H:%M:%SZ")
-            search_args["start_published_date"] = start_date
-        
-        # Request summaries using search_and_contents
-        search_results = exa.search_and_contents(
-            query, 
-            summary={"query": "Main points and key takeaways"},
-            **search_args
-        )
-        
-        return format_search_results(search_results)
-    except Exception as e:
-        return f"An error occurred while searching with Exa: {e}"
+        if domains is not None:
+            kwargs["include_domains"] = domains
+        if text_filter is not None:
+            kwargs["include_text"] = text_filter
+        if start_date is not None:
+            kwargs["start_published_date"] = start_date
+        results = await client.search(cleaned_query, **kwargs)
+        return format_search_results(results)
+    except ToolError:
+        raise
+    except Exception as exc:
+        message = safe_error(exc)
+        message = redact_secret(message, os.getenv("EXA_API_KEY"))
+        raise ToolError(f"Exa search failed: {message}") from exc
 
-def format_search_results(search_results):
-    """Format search results into markdown.
-    
+
+@mcp.tool(
+    name="search_web",
+    description=(
+        "Search the web using the Exa API. Returns markdown-formatted results with titles, "
+        "URLs, publication dates and summaries."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+)
+async def search_web(query: str, num_results: int | None = None) -> str:
+    """Search the web and return formatted results.
+
     Args:
-        search_results: Results from Exa search
-        
-    Returns:
-        Formatted markdown string
+        query: The search query.
+        num_results: Optional number of results (1-100, default 5).
     """
-    if not search_results.results:
-        return "No results found."
-
-    # Format the results in Markdown
-    markdown_results = "### Search Results:\n\n"
-    for idx, result in enumerate(search_results.results, 1):
-        title = result.title if hasattr(result, 'title') and result.title else "No title"
-        url = result.url
-        published_date = f" (Published: {result.published_date})" if hasattr(result, 'published_date') and result.published_date else ""
-        
-        markdown_results += f"**{idx}.** [{title}]({url}){published_date}\n"
-        
-        # Add summary if available
-        if hasattr(result, 'summary') and result.summary:
-            markdown_results += f"> **Summary:** {result.summary}\n\n"
-        else:
-            markdown_results += "\n"
-    
-    return markdown_results
-
-# Test function
-async def test_search():
-    query = 'latest AI developments'
-    print(f"Searching for: {query}")
-    results = await search_web(query)
-    print(results)
-    
-    # Test advanced search
-    print("\nTesting advanced search:")
-    advanced_results = await advanced_search_web(
-        query="gemma 3", 
-        include_text="open source", 
-        max_age_days=30
+    return await _search(
+        query=query,
+        num_results=num_results,
+        include_domains=None,
+        include_text=None,
+        max_age_days=None,
     )
-    print(advanced_results)
+
+
+@mcp.tool(
+    name="advanced_search_web",
+    description=(
+        "Advanced Exa web search with domain filters, required text and a maximum "
+        "publication age in days. Returns markdown-formatted results."
+    ),
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
+)
+async def advanced_search_web(
+    query: str,
+    num_results: int | None = None,
+    include_domains: list[str] | None = None,
+    include_text: str | None = None,
+    max_age_days: int | None = None,
+) -> str:
+    """Search the web with filters and return formatted results.
+
+    Args:
+        query: The search query.
+        num_results: Optional number of results (1-100, default 5).
+        include_domains: Optional list of domains to restrict results to.
+        include_text: Optional text that results should contain.
+        max_age_days: Optional maximum age of results in days.
+    """
+    return await _search(
+        query=query,
+        num_results=num_results,
+        include_domains=include_domains,
+        include_text=include_text,
+        max_age_days=max_age_days,
+    )
+
+
+def _get_attr(result: Any, name: str, default: Any = None) -> Any:
+    if isinstance(result, dict):
+        return result.get(name, default)
+    return getattr(result, name, default)
+
+
+def format_search_results(search_results: Any) -> str:
+    """Format Exa search results as markdown."""
+    results = getattr(search_results, "results", None)
+    if results is None and isinstance(search_results, dict):
+        results = search_results.get("results")
+    if not results:
+        return "No results found."
+    lines = ["### Search Results:", ""]
+    for index, result in enumerate(results, start=1):
+        title = _get_attr(result, "title") or "No title"
+        url = _get_attr(result, "url") or ""
+        published = _get_attr(result, "published_date")
+        date_suffix = f" (Published: {published})" if published else ""
+        lines.append(f"**{index}.** [{title}]({url}){date_suffix}")
+        summary = _get_attr(result, "summary")
+        if summary:
+            summary_text = " ".join(str(summary).split())
+            lines.append(f"> **Summary:** {summary_text}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
 
 if __name__ == "__main__":
-    import asyncio
-    # Test the search function
-    #asyncio.run(test_search())
-    
-    # Comment out the line below when testing directly
-    print("Running Exa Web Search MCP server...")
-    mcp.run()
+    run_server(mcp)
