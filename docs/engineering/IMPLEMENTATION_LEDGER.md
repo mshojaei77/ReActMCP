@@ -78,10 +78,10 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 | Milestone | Outcome | Status | Evidence / next |
 | --- | --- | --- | --- |
 | M0 | Stabilized and rebranded v2 foundation | **In progress** | This batch: ledger, CLI alias, atomic budget, retry safety, rebrand. Remaining: full quality-gate rerun, remaining hardening, desktop app. |
-| M1 | Installable desktop application (Tauri 2 + SolidJS) | Pending | Not started. Toolchain present (Node 24, Rust 1.78); Tauri build/packaging not yet attempted. |
-| M2 | Functional personalized assistant (chat, memory) | Pending | Storage/memory modules not started. |
-| M3 | Persistent autonomous/proactive tasks | Pending | Task engine not started. |
-| M4 | Consumer MCP integrations/catalog | Pending | Existing Exa/Firecrawl only; catalog/connectors not started. |
+| M1 | Installable desktop application (Tauri 2 + SolidJS) | Pending | Not started. No `desktop/` directory yet; Node 24 / Rust 1.78 toolchain present. |
+| M2 | Functional personalized assistant (chat, memory) | In progress | Storage/memory foundation, durable task engine and integration catalog verified; chat UI/IPC and end-to-end assistant loop not started. |
+| M3 | Persistent autonomous/proactive tasks | In progress | Durable task engine core (claims, retries, approvals, recovery) verified; scheduler integration/UI not started. |
+| M4 | Consumer MCP integrations/catalog | In progress | Catalog + non-secret connection registry verified; live OAuth/connectors and app UI not started. |
 | M5 | Browser and native computer use | Pending | Not started; OAuth/credentials may block live connectors. |
 | M6 | ReActor Spaces (declarative widgets) | Pending | Not started. |
 | M7 | Voice and multimodal | Pending | Optional deps not validated. |
@@ -169,7 +169,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   ruff format/check clean.
 - Commit: `cbbc765` (same batch as the storage/memory foundation).
 
-### Batch D — M4 integration catalog/registry (in progress)
+### Batch D — M4 integration catalog/registry (verified)
 
 - Requirement: a curated integration catalog (provenance, capabilities,
   permissions, auth, install method, platform/status) plus persisted connection
@@ -191,7 +191,8 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   disable state survive restart; full suite/mypy/ruff pass.
 - Test evidence: **302 passed in 20.16s**; mypy strict clean (41 source files);
   ruff format/check clean.
-- Commit: pending.
+- Commit: `f03a8fe` (`feat(personal): add integration catalog and non-secret
+  connection registry`).
 
 ## 4. External blockers / notes
 
