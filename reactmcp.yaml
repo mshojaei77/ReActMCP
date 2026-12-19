@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  default:
+    provider: openai
+    model: gpt-4o-mini
+    api_key_env: OPENAI_API_KEY
+  local:
+    provider: ollama
+    model: qwen2.5:7b
+
+default_model: default
+
+agent:
+  runtime: langgraph
+  system_prompt_path: prompts/system_prompt.txt
+
+servers:
+  exa:
+    transport: stdio
+    command: python
+    args: ["servers/exa_web_search.py"]
+    required_env: ["EXA_API_KEY"]
+    profiles: ["web", "research", "b2b", "hybrid"]
+    trusted: true
+    cost_per_call_usd: 0.005
+    description: "Exa web search and advanced search"
+  firecrawl:
+    transport: stdio
+    command: python
+    args: ["servers/fire_crawl.py"]
+    required_env: ["FIRECRAWL_API_KEY"]
+    profiles: ["web", "research", "scraping", "b2b", "hybrid"]
+    trusted: true
+    description: "Firecrawl scraping, crawling, mapping and structured extraction"
+
+execution:
+  profile: web
+  max_steps: 8
+  max_usd: 0.25
+  max_repeated_tool_calls: 2
+  max_tool_output_chars: 20000
+
+decisions:
+  enabled: true
+  provider: deterministic
+  fallback_provider: deterministic
+  tasks:
+    model_routing: true
+    tool_selection: false
+    risk_assessment: true
+    result_evaluation: true
+    recovery: false
+    loop_control: false
+
+policies:
+  auto_approve_read_only: true
+  trust_remote_servers: false
+  allow_private_network: false
+
+observability:
+  enabled: true
+  trace_dir: traces
