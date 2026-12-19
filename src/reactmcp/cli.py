@@ -401,11 +401,18 @@ def _migrate_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def _product_name() -> str:
+    """Use `reactor` when invoked through the consumer alias, else `reactmcp`."""
+    executable = Path(sys.argv[0]).name.lower()
+    return "reactor" if executable.startswith("reactor") else "reactmcp"
+
+
 def build_parser() -> argparse.ArgumentParser:
+    product = _product_name()
     parser = argparse.ArgumentParser(
-        prog="reactmcp", description="ReActMCP agent runtime and diagnostics"
+        prog=product, description=f"{product} — a local-first personal AI assistant"
     )
-    parser.add_argument("--version", action="version", version=f"reactmcp {__version__}")
+    parser.add_argument("--version", action="version", version=f"{product} {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     run_parser = subparsers.add_parser("run", help="Run a goal with configured MCP tools")

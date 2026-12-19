@@ -1,20 +1,38 @@
-# ReActMCP
+# ReActor
 
-ReActMCP is open-source infrastructure for building reliable tool-using AI
-agents over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io).
-It owns MCP connectivity, tool discovery and profiles, a provider-independent
-Decision Intelligence Layer, execution policies, budget enforcement, security
-boundaries, observability and standalone Exa/Firecrawl MCP servers. It uses
-LangGraph's `create_agent` as the execution runtime rather than replacing it.
+**Think. Act. Done.**
 
-**Version 2.0.0** is a breaking modernization. Legacy `mcp_config.json` files
-can be migrated; see [docs/migration.md](docs/migration.md).
+ReActor is a lightweight, local-first personal AI assistant for non-technical
+consumers. It independently completes real tasks — research, files, email,
+scheduling, browser work and more — with less chatting and more doing. It aims
+for Muse-level consumer functionality while targeting lower end-to-end latency,
+lower operating cost, lower memory/CPU use, stronger privacy and user control,
+greater model-provider independence, and simpler installation.
+
+ReActor is a personal assistant, not an enterprise agent platform, developer
+framework or workflow automation tool. Its default execution model is a single
+ReAct loop — Reason → Act → Observe → Continue or Finish — with MCP as the
+capability boundary.
+
+The engine is **ReActMCP**, open-source infrastructure for building reliable
+tool-using AI agents over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io).
+ReActMCP owns MCP connectivity, tool discovery and profiles, a
+provider-independent Decision Intelligence Layer, execution policies, budget
+enforcement, security boundaries, observability and standalone Exa/Firecrawl
+MCP servers. It uses LangGraph's `create_agent` as the execution runtime rather
+than replacing it. ReActor adds the consumer desktop experience, personal memory,
+persistent tasks and integrations on top of that engine.
+
+**Engine version 2.0.0** is a breaking modernization. Legacy `mcp_config.json`
+files can be migrated; see [docs/migration.md](docs/migration.md). The Python
+package and `reactmcp` CLI remain available for compatibility; the consumer
+command is `reactor`.
 
 ## What is in this repository
 
-- **Library and CLI (`src/reactmcp`)** — `reactmcp run`, `tools`, `doctor` and
-  `migrate-config`, built on Pydantic v2, the official MCP SDK v2 and
-  LangChain/LangGraph.
+- **Library and CLI (`src/reactmcp`)** — `reactor run`, `tools`, `doctor` and
+  `migrate-config` (with the `reactmcp` command kept compatible), built on
+  Pydantic v2, the official MCP SDK v2 and LangChain/LangGraph.
 - **Standalone MCP servers (`servers/`)** — Exa web search and Firecrawl
   scraping/crawling/extraction servers that preserve their existing tool names
   and environment variables and now speak stdio and Streamable HTTP.
@@ -41,7 +59,8 @@ cd ReActMCP
 uv sync --all-extras
 ```
 
-Or with pip:
+This installs both commands: `reactor` (consumer-facing) and `reactmcp`
+(compatibility). Or with pip:
 
 ```bash
 python -m venv .venv
@@ -55,7 +74,7 @@ Extras are intentionally separate so each standalone MCP server stays small:
 | Extra | Installs | Used for |
 | --- | --- | --- |
 | *(base)* | Pydantic, MCP SDK, httpx, jsonschema, PyYAML, python-dotenv | Config, CLI diagnostics, MCP client, Jev provider, standalone MCP servers |
-| `agent` | LangChain 1.x, LangChain OpenAI, LangGraph | `reactmcp run` and `main.py` shim |
+| `agent` | LangChain 1.x, LangChain OpenAI, LangGraph | `reactor run` and `main.py` shim |
 | `exa` | `exa-py` 2.x | Exa web search server |
 | `firecrawl` | `firecrawl-py` 4.x | Firecrawl server |
 | `jev` | *(empty)* | Marks Jev support; Jev is implemented with `httpx` |
@@ -66,9 +85,9 @@ Extras are intentionally separate so each standalone MCP server stays small:
 1. Copy the example configuration or migrate the legacy one:
 
    ```bash
-   cp reactmcp.yaml my-reactmcp.yaml   # or edit reactmcp.yaml
+   cp reactmcp.yaml my-reactor.yaml   # or edit reactmcp.yaml
    # or convert the v1 file:
-   reactmcp migrate-config --input mcp_config.json --output reactmcp.yaml
+   reactor migrate-config --input mcp_config.json --output reactmcp.yaml
    ```
 
 2. Provide credentials in the environment or a `.env` file. Existing
@@ -83,26 +102,27 @@ Extras are intentionally separate so each standalone MCP server stays small:
 3. Check configuration, credentials and installed extras:
 
    ```bash
-   reactmcp doctor --config reactmcp.yaml
-   reactmcp doctor --config reactmcp.yaml --json
+   reactor doctor --config reactmcp.yaml
+   reactor doctor --config reactmcp.yaml --json
    ```
 
 4. Inspect which tools the active profile selects:
 
    ```bash
-   reactmcp tools --config reactmcp.yaml --profile web
+   reactor tools --config reactmcp.yaml --profile web
    ```
 
 5. Run a goal:
 
    ```bash
-   reactmcp run "Summarize the latest changes in the MCP specification" --config reactmcp.yaml
-   reactmcp run "..." --profile research --model default --max-usd 0.10 --json
-   reactmcp run "..." --interactive   # prompt before calls that need approval
+   reactor run "Summarize the latest changes in the MCP specification" --config reactmcp.yaml
+   reactor run "..." --profile research --model default --max-usd 0.10 --json
+   reactor run "..." --interactive   # prompt before calls that need approval
    ```
 
-`python -m reactmcp ...` works the same way. `python main.py "<goal>"` is kept as
-a deprecated shim that forwards to `reactmcp run`.
+`python -m reactmcp ...` and the `reactmcp` command work the same way for
+existing installations. `python main.py "<goal>"` is kept as a deprecated shim
+that forwards to `reactmcp run`.
 
 Exit codes: `0` for `ok` or `needs_review`, `1` for runtime failure
 (`error`, `max_steps`, `budget_exceeded`), `2` for configuration or usage errors.
@@ -312,7 +332,7 @@ The legacy format is detected automatically and migrated in memory when loaded
 (`load_config`), and can be converted explicitly:
 
 ```bash
-reactmcp migrate-config --input mcp_config.json --output reactmcp.yaml
+reactor migrate-config --input mcp_config.json --output reactmcp.yaml
 ```
 
 The migration preserves server names, enable flags, required environment

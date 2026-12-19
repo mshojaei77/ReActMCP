@@ -308,9 +308,11 @@ class MCPManager:
         servers: Mapping[str, ServerConfig],
         *,
         tracer: Tracer | None = None,
+        retry_mutating_tools: bool = False,
     ) -> None:
         self._configs = dict(servers)
         self._tracer = tracer
+        self._retry_mutating_tools = retry_mutating_tools
         self._connections: dict[str, MCPServerConnection] = {}
         self._failures: list[ServerFailure] = []
 
@@ -422,7 +424,13 @@ class MCPManager:
                 f"MCP server {spec.server!r} is not connected", server=spec.server
             )
         config = self._configs[spec.server]
-        attempts = config.max_retries + 1
+        # Retries can duplicate side effects when a connection error surfaces
+        # after the server executed a non-idempotent tool. Read-only and
+        # idempotent tools are safe to retry; mutating tools require opt-in.
+        retry_safe = (
+            spec.annotations.idempotent or spec.annotations.read_only or self._retry_mutating_tools
+        )
+        attempts = (config.max_retries + 1) if retry_safe else 1
         last_error: MCPConnectionError | None = None
         for attempt in range(attempts):
             try:

@@ -55,6 +55,9 @@ dev = [
 
 [project.scripts]
 reactmcp = "reactmcp.cli:main"
+# Consumer-facing alias. The import package and the reactmcp command remain
+# compatible with existing installations and documentation.
+reactor = "reactmcp.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/mshojaei77/ReActMCP"

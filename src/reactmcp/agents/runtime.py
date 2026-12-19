@@ -241,7 +241,11 @@ class AgentRuntime:
                 env=self._env,
             )
 
-            manager = MCPManager(config.enabled_servers, tracer=tracer)
+            manager = MCPManager(
+                config.enabled_servers,
+                tracer=tracer,
+                retry_mutating_tools=config.execution.retry_mutating_tools,
+            )
             discovered, failures = await manager.discover_all()
             server_failures = [failure.model_dump() for failure in failures]
             registry = ToolRegistry(discovered)

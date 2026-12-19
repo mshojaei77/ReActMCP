@@ -1,14 +1,16 @@
 # Changelog
 
-All notable changes to ReActMCP are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
-semantic versioning.
+All notable changes to ReActMCP (the engine beneath ReActor) are documented
+here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project uses semantic versioning.
 
 ## [2.0.0] - Unreleased
 
 This is a breaking modernization of ReActMCP. The standalone Exa and Firecrawl
 MCP servers keep their tool names and environment variables, and legacy
-`mcp_config.json` files can be migrated with `reactmcp migrate-config`.
+`mcp_config.json` files can be migrated with `reactor migrate-config` (or the
+compatible `reactmcp migrate-config`). ReActor is the consumer personal-assistant
+product built on this engine; `reactmcp` remains the library/CLI identity.
 
 ### Added
 
@@ -56,6 +58,14 @@ MCP servers keep their tool names and environment variables, and legacy
   set and untrusted tool-output envelope.
 - The Exa `num_results` parameter no longer uses `or` defaulting: an explicit
   `0` is rejected as invalid instead of silently becoming the default.
+- ReActor product identity: README/quickstart use `reactor`; `reactmcp` and the
+  `reactmcp` Python package remain fully compatible.
+- `CostGuard.charge_tool` is now atomic: the budget check and charge append
+  happen under one lock, so concurrent calls cannot collectively overshoot
+  `max_usd`.
+- MCP tool retries now apply only to read-only/idempotent tools by default.
+  Mutating tools are not retried unless `execution.retry_mutating_tools: true`
+  is set, avoiding duplicate side effects after ambiguous connection failures.
 
 ### Removed
 

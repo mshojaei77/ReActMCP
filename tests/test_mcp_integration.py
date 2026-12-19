@@ -321,6 +321,91 @@ class TestManagerRetriesAndLifecycle:
         assert fake_conn.closed is True
         assert manager.connected_servers == []
 
+    async def test_call_tool_does_not_retry_mutating_by_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def fake_sleep(delay: float) -> None:
+            raise AssertionError("mutating tool must not be retried by default")
+
+        monkeypatch.setattr("reactmcp.mcp.manager.asyncio.sleep", fake_sleep)
+        config = load_test_config(
+            tmp_path,
+            {
+                "servers": {
+                    "srv": {
+                        "transport": "stdio",
+                        "command": sys.executable,
+                        "args": ["-c", "pass"],
+                        "max_retries": 2,
+                    }
+                }
+            },
+        )
+        manager = MCPManager(config.enabled_servers)
+        attempts = {"n": 0}
+
+        class AlwaysFailing:
+            async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+                del tool_name, arguments
+                attempts["n"] += 1
+                raise MCPConnectionError("down after possible execution")
+
+            async def aclose(self) -> None:
+                return None
+
+        manager._connections["srv"] = AlwaysFailing()  # type: ignore[assignment]
+        spec = make_tool(server="srv", name="echo", read_only=False, destructive=True)
+        with pytest.raises(MCPConnectionError, match="down after possible execution"):
+            await manager.call_tool(spec, {"text": "hi"})
+        assert attempts["n"] == 1
+        await manager.aclose()
+
+    async def test_call_tool_retries_mutating_only_when_opted_in(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sleeps: list[float] = []
+
+        async def fake_sleep(delay: float) -> None:
+            sleeps.append(delay)
+
+        monkeypatch.setattr("reactmcp.mcp.manager.asyncio.sleep", fake_sleep)
+        config = load_test_config(
+            tmp_path,
+            {
+                "servers": {
+                    "srv": {
+                        "transport": "stdio",
+                        "command": sys.executable,
+                        "args": ["-c", "pass"],
+                        "max_retries": 2,
+                    }
+                }
+            },
+        )
+        manager = MCPManager(config.enabled_servers, retry_mutating_tools=True)
+        attempts = {"n": 0}
+
+        class FlakyMutating:
+            async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+                del tool_name, arguments
+                attempts["n"] += 1
+                if attempts["n"] < 3:
+                    raise MCPConnectionError("transient")
+                from reactmcp.mcp.models import ToolCallResult
+
+                return ToolCallResult(server="srv", tool="echo", text="ok")
+
+            async def aclose(self) -> None:
+                return None
+
+        manager._connections["srv"] = FlakyMutating()  # type: ignore[assignment]
+        spec = make_tool(server="srv", name="echo", read_only=False, destructive=True)
+        result = await manager.call_tool(spec, {"text": "hi"})
+        assert result.text == "ok"
+        assert attempts["n"] == 3
+        assert sleeps == [0.1, 0.2]
+        await manager.aclose()
+
     async def test_call_tool_exhausts_retries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

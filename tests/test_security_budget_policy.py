@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import socket
+import threading
 from pathlib import Path
 
 import pytest
@@ -198,6 +199,33 @@ class TestCostGuard:
         assert guard.exceeded is False
         with pytest.raises(BudgetExceededError):
             guard.charge_tool("a.b", 0.0001)
+
+    def test_concurrent_tool_charges_are_atomic(self) -> None:
+        guard = CostGuard(0.50, tool_costs={"x": 0.10})
+        outcomes: list[str] = []
+        lock = threading.Lock()
+
+        def worker() -> None:
+            try:
+                guard.charge_tool("x")
+            except BudgetExceededError:
+                with lock:
+                    outcomes.append("denied")
+            else:
+                with lock:
+                    outcomes.append("ok")
+
+        threads = [threading.Thread(target=worker) for _ in range(12)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        # Exactly five 0.10 charges fit in a 0.50 budget; no thread may overshoot.
+        assert outcomes.count("ok") == 5
+        assert outcomes.count("denied") == 7
+        assert guard.spent_usd == pytest.approx(0.50)
+        assert len(guard.entries) == 5
 
     def test_model_pricing_and_unpriced_accounting(self) -> None:
         guard = CostGuard(1.0)

@@ -93,13 +93,26 @@ class CostGuard:
                 )
 
     def charge_tool(self, tool_id: str, amount_usd: float | None = None) -> float:
-        """Charge a known tool cost *before* the call. Denies if it would exceed the budget."""
+        """Charge a known tool cost *before* the call. Denies if it would exceed the budget.
+
+        The availability check and the entry append happen under the same lock so
+        concurrent callers cannot collectively overshoot ``max_usd``. This is the
+        reservation for the call: it is committed before execution and is not
+        refunded when the tool fails, because remote tool providers may bill a
+        request even if the remote call fails after it was received.
+        """
         cost = self.tool_cost(tool_id) if amount_usd is None else float(amount_usd)
         if cost < 0:
             raise ValueError("tool cost must be >= 0")
-        self.check_available(cost)
-        if cost > 0:
-            with self._lock:
+        with self._lock:
+            if self._spent_usd + cost > self._max_usd + _EPSILON:
+                raise BudgetExceededError(
+                    "Cost budget exceeded",
+                    spent_usd=round(self._spent_usd, 6),
+                    requested_usd=round(cost, 6),
+                    max_usd=self._max_usd,
+                )
+            if cost > 0:
                 self._entries.append(
                     SpendEntry(kind="tool", name=tool_id, amount_usd=cost, priced=True)
                 )

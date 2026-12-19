@@ -295,6 +295,10 @@ class ExecutionConfig(_StrictModel):
     max_tool_output_chars: int = Field(default=20_000, ge=500, le=500_000)
     max_synthesis_retries: int = Field(default=0, ge=0, le=2)
     approval_required_above_usd: float | None = Field(default=None, ge=0)
+    # Retries can duplicate side effects when a connection error happens after
+    # the server executed a non-idempotent tool. Opt in explicitly; read-only
+    # and idempotent tools are always safe to retry.
+    retry_mutating_tools: bool = False
 
 
 class AgentConfig(_StrictModel):

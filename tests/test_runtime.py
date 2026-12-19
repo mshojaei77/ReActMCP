@@ -185,8 +185,13 @@ def _install_fakes(
             )
         return model
 
-    def fake_manager(servers: Mapping[str, Any], *, tracer: Any = None) -> FakeMCPManager:
-        del tracer
+    def fake_manager(
+        servers: Mapping[str, Any],
+        *,
+        tracer: Any = None,
+        retry_mutating_tools: bool = False,
+    ) -> FakeMCPManager:
+        del tracer, retry_mutating_tools
         if manager_args is not None:
             manager_args.append({"servers": sorted(servers)})
         return manager
