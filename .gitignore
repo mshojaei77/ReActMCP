@@ -22,10 +22,16 @@ env/
 .coverage
 .tox/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
 htmlcov/
 .coverage.*
 coverage.xml
 *.cover
+
+# Runtime output
+traces/
+*.decisions.jsonl
 
 # IDE specific files
 .idea/
