@@ -1,5 +1,6 @@
 """Personal assistant storage, memory and persistent tasks."""
 
+from reactmcp.personal.integrations import IntegrationStore
 from reactmcp.personal.storage import (
     PersonalStore,
     default_data_dir,
@@ -16,6 +17,7 @@ from reactmcp.personal.tasks import (
 
 __all__ = [
     "CancelToken",
+    "IntegrationStore",
     "PersonalStore",
     "TaskEngine",
     "TaskStore",

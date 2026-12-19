@@ -9,12 +9,16 @@ import asyncio
 from datetime import datetime, timezone
 from reactmcp.personal import TaskStore, TaskEngine
 
+
 async def main():
     store = TaskStore()  # default local data directory
     task_id = store.create_task(
         prompt="Summarize overnight changes",
-        schedule={"kind": "interval", "anchor": datetime.now(timezone.utc).isoformat(),
-                  "interval_seconds": 3600},
+        schedule={
+            "kind": "interval",
+            "anchor": datetime.now(timezone.utc).isoformat(),
+            "interval_seconds": 3600,
+        },
         runner="agent",
     )
 
@@ -28,6 +32,7 @@ async def main():
         await asyncio.sleep(3600)
     finally:
         await engine.stop()
+
 
 asyncio.run(main())
 ```
@@ -87,7 +92,7 @@ expired as `interrupted`. This is recovery, not automatic retry. Resume is
 explicit:
 
 ```python
-store.resume_task(task_id)                       # allowed only if idempotent
+store.resume_task(task_id)  # allowed only if idempotent
 store.resume_task(task_id, allow_side_effects=True)  # explicit review
 ```
 

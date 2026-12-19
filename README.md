@@ -369,6 +369,7 @@ and local MCP integration tests. CI runs lint, format, mypy and tests on Python
 - [Development](docs/development.md)
 - [Personal storage and memory](docs/personal-storage.md)
 - [Persistent tasks and scheduling](docs/tasks.md)
+- [Integration catalog and connections](docs/integrations.md)
 - [Exa server reference](docs/exa_docs.md)
 - [Firecrawl server reference](docs/fire_crawl_docs.md)
 

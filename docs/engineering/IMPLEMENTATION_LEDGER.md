@@ -120,7 +120,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 - Commit: `c139d0c` (`feat(reactor): add product alias, atomic budget charges
   and safe retry policy`).
 
-### Batch B — M2 persistence/memory foundation (in progress)
+### Batch B — M2 persistence/memory foundation (verified)
 
 - Requirement: local-first persistence for conversations, messages and personal
   memory with WAL SQLite, FTS5 search, provenance, importance/confidence,
@@ -139,9 +139,10 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   mypy strict and ruff pass.
 - Test evidence: **287 passed in 17.11s**; mypy strict clean (39 source files);
   ruff format/check clean.
-- Commit: pending.
+- Commit: `cbbc765` (`feat(personal): add durable task scheduling with safe
+  recovery`; includes storage/memory and task-engine batches).
 
-### Batch C — M3 persistent task engine (in progress)
+### Batch C — M3 persistent task engine (verified)
 
 - Requirement: durable scheduled/recurring tasks, transactional state
   transitions, atomic claiming, bounded retries, approval gating, cooperative
@@ -165,6 +166,30 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   claims never duplicate; stale runs require explicit side-effect-aware resume.
   Full suite, mypy strict and ruff pass.
 - Test evidence: **296 passed in 19.95s**; mypy strict clean (40 source files);
+  ruff format/check clean.
+- Commit: `cbbc765` (same batch as the storage/memory foundation).
+
+### Batch D — M4 integration catalog/registry (in progress)
+
+- Requirement: a curated integration catalog (provenance, capabilities,
+  permissions, auth, install method, platform/status) plus persisted connection
+  configuration that stores environment-variable names only, never secrets;
+  explicit trust for executable MCP servers; clear blockers for registrations
+  that require external OAuth client credentials.
+- Implementation:
+  - `src/reactmcp/personal/integrations.py` — `Integration`/`CATALOG` (Exa,
+    Firecrawl, filesystem, browser, Gmail, Google Calendar/Drive, Outlook,
+    OneDrive, Telegram), `IntegrationStore` with CRUD/enable/health/disconnect
+    and trust/registration guards.
+  - `src/reactmcp/personal/__init__.py` — export `IntegrationStore`.
+  - `tests/test_personal_integrations.py` — catalog completeness, no-secret
+    storage, duplicate handling, disable/disable persistence, executable-trust
+    enforcement, registration gating, health persistence and restart survival.
+  - `docs/integrations.md` — catalog, trust model, secret handling and blockers.
+- Acceptance: catalog entries are complete; connect rejects registration-gated
+  and untrusted executable integrations; secrets are never stored; health and
+  disable state survive restart; full suite/mypy/ruff pass.
+- Test evidence: **302 passed in 20.16s**; mypy strict clean (41 source files);
   ruff format/check clean.
 - Commit: pending.
 
