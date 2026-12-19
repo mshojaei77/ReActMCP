@@ -1,216 +1,128 @@
-# Building a Model Context Protocol (MCP) Server
+# Creating a standalone ReActMCP MCP server
 
-This guide will walk you through the process of creating a Model Context Protocol (MCP) server, which allows LLMs like Claude to interact with external systems and data.
+Standalone servers under `servers/` use the official MCP SDK v2 `MCPServer`
+and the shared helpers in `servers/common.py`. They must not import the
+`reactmcp` library, so each can be deployed with only `mcp`, `python-dotenv`,
+and its provider SDK.
 
-## Prerequisites
-
-- Python 3.7+
-- Basic knowledge of async Python
-- Understanding of MCP concepts ([modelcontextprotocol.io](https://modelcontextprotocol.io))
-
-## Step 1: Create your server file
-
-Create a new Python file (e.g., `my_server.py`) in servers directory with the following structure:
+## Minimal server
 
 ```python
-from mcp.server.fastmcp import FastMCP
-from dotenv import load_dotenv
+"""Example MCP server."""
+
+from __future__ import annotations
+
 import os
+from typing import Any
 
-# Load environment variables
-load_dotenv(override=True)
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
-# Initialize your MCP server
-mcp = FastMCP(
-    name="my-server",
+try:  # package import: tests, `python -m servers.example_server`
+    from servers.common import (
+        ToolError,
+        load_env,
+        redact_secret,
+        require_env,
+        run_server,
+        safe_error,
+    )
+except ImportError:  # direct script: `python servers/example_server.py`
+    from common import ToolError, load_env, redact_secret, require_env, run_server, safe_error
+
+load_env()  # load_dotenv(override=False): never overrides existing env vars
+
+mcp = MCPServer(
+    name="example",
+    description="Example MCP server.",
     version="1.0.0",
-    description="Description of your server's capabilities and purpose"
 )
 
-# Define tools and resources here
 
-if __name__ == "__main__":
-    print(f"Running {mcp.name} MCP server...")
-    mcp.run()
-```
-
-## Step 3: Configure external services
-
-If your server needs to interact with external APIs or services, configure them:
-
-```python
-# Example: Setting up an API client
-api_key = os.getenv("API_KEY")
-client = SomeAPIClient(api_key=api_key)
-
-# Set up default configuration
-config = {
-    "parameters": {
-        "default_option": "value",
-        "other_setting": True
-    }
-}
-```
-
-## Step 4: Define MCP tools
-
-Tools are functions that LLMs can call. Define them with the `@mcp.tool()` decorator:
-
-```python
-@mcp.tool()
-async def my_tool(param1: str, param2: int = None) -> str:
-    """Describe what your tool does.
-    
-    Args:
-        param1: Description of parameter 1
-        param2: Description of parameter 2
-    
-    Returns:
-        Description of the return value
-    """
-    try:
-        # Tool implementation
-        result = await do_something(param1, param2)
-        return format_result(result)
-    except Exception as e:
-        return f"An error occurred: {e}"
-```
-
-## Step 5: Create helper functions
-
-Break down complex functionality into helper functions:
-
-```python
-def format_result(result):
-    """Format the result in a user-friendly way.
-    
-    Args:
-        result: Raw result from your operation
-        
-    Returns:
-        Formatted string, often using markdown
-    """
-    # Formatting logic
-    return formatted_output
-```
-
-## Step 6: Add testing functions
-
-Create testing functions to verify your server works correctly:
-
-```python
-async def test_my_tool():
-    print("Testing my_tool...")
-    result = await my_tool("test", 42)
-    print(result)
-    
-    # Test edge cases
-    error_result = await my_tool("", -1)
-    print(error_result)
-```
-
-## Step 7: Run your server
-
-Add code to run your server or tests:
-
-```python
-if __name__ == "__main__":
-    import asyncio
-    
-    # For testing:
-    # asyncio.run(test_my_tool())
-    
-    # For production:
-    print(f"Running {mcp.name} MCP server...")
-    mcp.run()
-```
-
-## Example: Web Search MCP Server
-
-Here's a simplified example of a web search server using the Exa API:
-
-```python
-from mcp.server.fastmcp import FastMCP
-from dotenv import load_dotenv
-from typing import List
-import os
-from exa_py import Exa
-
-load_dotenv(override=True)
-
-# Initialize MCP server
-mcp = FastMCP(
-    name="websearch", 
-    version="1.0.0",
-    description="Web search capability using Exa API"
+@mcp.tool(
+    name="example_search",
+    description="Search an example API and return markdown.",
+    annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True),
 )
+async def example_search(query: str, limit: int | None = None) -> str:
+    """Search with explicit validation.
 
-# Initialize Exa client
-exa_api_key = os.getenv("EXA_API_KEY")
-exa = Exa(api_key=exa_api_key)
-
-# Define search tool
-@mcp.tool()
-async def search_web(query: str, num_results: int = 5) -> str:
-    """Search the web using Exa API.
-    
     Args:
-        query: The search query
-        num_results: Number of results to return
-    
-    Returns:
-        Search results formatted in markdown
+        query: Non-empty search query.
+        limit: Optional number of results (1-50, default 5).
     """
+    if not isinstance(query, str) or not query.strip():
+        raise ToolError("query must be a non-empty string")
+    if limit is None:
+        resolved = 5
+    elif isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+        raise ToolError("limit must be an integer between 1 and 50")
+    else:
+        resolved = limit
+
+    api_key = require_env("EXAMPLE_API_KEY", purpose="Example search")
     try:
-        search_results = exa.search_and_contents(
-            query, 
-            num_results=num_results,
-            summary={"query": "Main points and key takeaways"}
+        from example_sdk import AsyncExampleClient
+
+        client = AsyncExampleClient(
+            api_key=api_key, timeout=float(os.getenv("EXAMPLE_TIMEOUT_SECONDS", "30"))
         )
-        
-        return format_search_results(search_results)
-    except Exception as e:
-        return f"An error occurred: {e}"
+        results = await client.search(query.strip(), limit=resolved)
+    except Exception as exc:
+        message = redact_secret(safe_error(exc), api_key)
+        raise ToolError(f"Example search failed: {message}") from exc
+    return format_results(results)
 
-# Start the server
+
 if __name__ == "__main__":
-    mcp.run()
+    run_server(mcp)
 ```
 
-## Configuring MCP Server in Claude Desktop
+## Rules
 
-To use your server with Claude Desktop:
+1. **Use async clients.** Never call a synchronous HTTP/SDK client inside an
+   async tool; it blocks the event loop. Prefer the provider's async client and
+   `await` it.
+2. **Raise `ToolError` for failures.** Do not catch exceptions and return
+   `"An error occurred: ..."` as a successful string. Sanitize with
+   `safe_error` and redact API keys with `redact_secret`.
+3. **Validate inputs explicitly.** Do not use `value or default` when `0` or
+   `False` are meaningful values; distinguish `None` from an explicit invalid
+   value and raise `ToolError`.
+4. **Load `.env` safely.** Use `load_env()` (`python-dotenv` with
+   `override=False`). Read API keys lazily via `require_env` or at request time
+   so missing credentials produce a clear `ToolError`.
+5. **Declare annotations.** Mark read-only tools with
+   `ToolAnnotations(readOnlyHint=True, openWorldHint=True)`; do not mark
+   destructive tools read-only.
+6. **Validate outbound URLs.** If a tool accepts arbitrary URLs, call
+   `await validate_public_url(url)` from `servers.common` before any request.
+   It rejects non-http(s) schemes, embedded credentials, control characters,
+   local hostnames and non-public addresses. This is a pre-flight check, not a
+   DNS pinning sandbox.
+7. **Support both transports.** End with `run_server(mcp)`; it provides
+   `--transport stdio|streamable-http`, `--host`, `--port`, `--path` and the
+   `MCP_TRANSPORT`, `MCP_HOST`, `MCP_PORT`, `MCP_PATH` environment defaults.
+8. **Preserve existing tool names.** Renaming a tool breaks MCP host
+   integrations and saved prompts.
+9. **Add tests.** Unit-test validation/formatting/normalization with fake async
+   clients, and add a local stdio integration test if the server changes
+   connection behavior.
 
-```json
-{
-  "mcpServers": {
-    "my-server": {
-      "command": "python",
-      "args": ["path/to/my_server.py"]
-    }
-  }
-}
+## Testing the tool schema
+
+```python
+import asyncio
+import servers.example_server as server
+
+
+async def main():
+    tools = await server.mcp.list_tools()
+    print([(tool.name, tool.annotations) for tool in tools])
+
+
+asyncio.run(main())
 ```
 
-## Testing Your Server
-
-Run your server with the test functions enabled to verify it works correctly before connecting it to Claude or other clients.
-
-## Next Steps
-
-- Visit [modelcontextprotocol.io](https://modelcontextprotocol.io) for comprehensive documentation
-- Explore adding resources to expose structured data
-- Add more complex tool implementations
-- Add authentication if needed
-- Deploy your server for production use
-
-## Best Practices
-
-1. Always add detailed docstrings to your tools
-2. Implement robust error handling
-3. Use type hints for tool parameters
-4. Break down complex logic into helper functions
-5. Create both simple and advanced versions of tools when appropriate
-6. Test thoroughly before deployment
-
-For more examples and documentation, visit the [MCP GitHub repository](https://github.com/modelcontextprotocol/servers).
+Do not add a `test_search()` block inside the server module; keep tests under
+`tests/`.

@@ -1,246 +1,371 @@
-# ReActMCP Web Search
+# ReActMCP
 
-ReActMCP Web Search is an MCP (Model Context Protocol) server that integrates web search capabilities into your AI assistant framework. It leverages the Exa API to perform both basic and advanced web searches, returning real-time, markdown-formatted results including titles, URLs, publication dates, and content summaries.
+ReActMCP is open-source infrastructure for building reliable tool-using AI
+agents over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io).
+It owns MCP connectivity, tool discovery and profiles, a provider-independent
+Decision Intelligence Layer, execution policies, budget enforcement, security
+boundaries, observability and standalone Exa/Firecrawl MCP servers. It uses
+LangGraph's `create_agent` as the execution runtime rather than replacing it.
 
-This repository is part of the broader ReActMCP project that connects various MCP tools and servers to empower your AI assistant with a wide range of capabilities.
+**Version 2.0.0** is a breaking modernization. Legacy `mcp_config.json` files
+can be migrated; see [docs/migration.md](docs/migration.md).
 
----
+## What is in this repository
 
-## Table of Contents
+- **Library and CLI (`src/reactmcp`)** — `reactmcp run`, `tools`, `doctor` and
+  `migrate-config`, built on Pydantic v2, the official MCP SDK v2 and
+  LangChain/LangGraph.
+- **Standalone MCP servers (`servers/`)** — Exa web search and Firecrawl
+  scraping/crawling/extraction servers that preserve their existing tool names
+  and environment variables and now speak stdio and Streamable HTTP.
+- **Decision Intelligence Layer** — typed `choice` / `score` / `noul`
+  decisions with deterministic, LLM/local and optional Jev (TypeSafe System One)
+  providers, confidence policies, telemetry and evaluation helpers.
+- **Safety and cost controls** — permission policies, approval gates, untrusted
+  tool-output envelopes, SSRF pre-flight validation, secret redaction,
+  versioned JSONL traces and a `CostGuard` budget ledger (`max_usd` defaults to
+  `$0.25`).
 
-- [Features](#features)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Configuration](#configuration)
-  - [Environment Variables](#environment-variables)
-  - [MCP Configuration](#mcp-configuration)
-  - [System Prompt](#system-prompt)
-- [Usage](#usage)
-  - [Running the Web Search Server](#running-the-web-search-server)
-  - [Testing the Tools](#testing-the-tools)
-- [Troubleshooting](#troubleshooting)
-- [License](#license)
-- [Contributing](#contributing)
-
----
-
-## Features
-
-- **Basic Web Search**: Perform simple searches using the Exa API.
-- **Advanced Web Search**: Use additional filtering options such as domain restrictions, text inclusion requirements, and date filters.
-- **Markdown Output**: Format search results in Markdown to easily incorporate titles, URLs, and summaries.
-- **MCP Integration**: Easily add this tool into your MCP server ecosystem for multi-tool AI assistance.
-
----
 ## Requirements
 
-- **Python 3.8+**
-- [python-dotenv](https://pypi.org/project/python-dotenv/)
-- [exa-py](https://pypi.org/project/exa-py/) (Exa API client)
-- [firecrawl-py](https://pypi.org/project/firecrawl-py/) (Firecrawl API client)
-- Other dependencies that may be required by your MCP framework
-
----
+- Python 3.11+ (3.11, 3.12 and 3.13 are tested in CI)
+- [uv](https://docs.astral.sh/uv/) (recommended) or pip
+- Optional API keys: OpenAI-compatible model key, `EXA_API_KEY`,
+  `FIRECRAWL_API_KEY`, and optionally `TYPESAFE_API_KEY` for Jev decisions.
 
 ## Installation
 
-1. **Clone the Repository**
-
-   ```bash
-   git clone https://github.com/mshojaei77/ReActMCP.git
-   cd ReActMCP
-   ```
-
-2. **Create a Virtual Environment (Optional but recommended)**
-
-   ```bash
-   python -m venv venv
-   source venv/bin/activate  # On Windows use: venv\Scripts\activate
-   ```
-
-3. **Install Dependencies**
-
-   ```bash
-   uv pip install -r requirements.txt
-   ```
-
----
-
-## Configuration
-
-### Environment Variables
-
-Create a `.env` file in the project root directory with at least the following variable:
-
-```env
-EXA_API_KEY=your_exa_api_key_here
-OPENAI_API_KEY=...
+```bash
+git clone https://github.com/mshojaei77/ReActMCP.git
+cd ReActMCP
+uv sync --all-extras
 ```
 
-This key is required by the Exa API for performing web searches.
+Or with pip:
 
-### MCP Configuration
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  POSIX: source .venv/bin/activate
+pip install -e ".[agent,exa,firecrawl]"
+# Jev uses plain HTTP (httpx); the empty `jev` extra exists for discoverability.
+```
 
-The MCP configuration file `mcp_config.json` defines the settings and tools available to your MCP server. An example configuration is provided:
+Extras are intentionally separate so each standalone MCP server stays small:
+
+| Extra | Installs | Used for |
+| --- | --- | --- |
+| *(base)* | Pydantic, MCP SDK, httpx, jsonschema, PyYAML, python-dotenv | Config, CLI diagnostics, MCP client, Jev provider, standalone MCP servers |
+| `agent` | LangChain 1.x, LangChain OpenAI, LangGraph | `reactmcp run` and `main.py` shim |
+| `exa` | `exa-py` 2.x | Exa web search server |
+| `firecrawl` | `firecrawl-py` 4.x | Firecrawl server |
+| `jev` | *(empty)* | Marks Jev support; Jev is implemented with `httpx` |
+| `dev` | pytest, pytest-asyncio, ruff, mypy, coverage tooling | Development |
+
+## Quickstart
+
+1. Copy the example configuration or migrate the legacy one:
+
+   ```bash
+   cp reactmcp.yaml my-reactmcp.yaml   # or edit reactmcp.yaml
+   # or convert the v1 file:
+   reactmcp migrate-config --input mcp_config.json --output reactmcp.yaml
+   ```
+
+2. Provide credentials in the environment or a `.env` file. Existing
+   environment variables are never overridden by `.env`:
+
+   ```env
+   OPENAI_API_KEY=...
+   EXA_API_KEY=...
+   FIRECRAWL_API_KEY=...
+   ```
+
+3. Check configuration, credentials and installed extras:
+
+   ```bash
+   reactmcp doctor --config reactmcp.yaml
+   reactmcp doctor --config reactmcp.yaml --json
+   ```
+
+4. Inspect which tools the active profile selects:
+
+   ```bash
+   reactmcp tools --config reactmcp.yaml --profile web
+   ```
+
+5. Run a goal:
+
+   ```bash
+   reactmcp run "Summarize the latest changes in the MCP specification" --config reactmcp.yaml
+   reactmcp run "..." --profile research --model default --max-usd 0.10 --json
+   reactmcp run "..." --interactive   # prompt before calls that need approval
+   ```
+
+`python -m reactmcp ...` works the same way. `python main.py "<goal>"` is kept as
+a deprecated shim that forwards to `reactmcp run`.
+
+Exit codes: `0` for `ok` or `needs_review`, `1` for runtime failure
+(`error`, `max_steps`, `budget_exceeded`), `2` for configuration or usage errors.
+
+## Configuration overview
+
+Configuration is strict YAML (JSON is valid YAML) validated by Pydantic. Unknown
+keys fail, credentials are referenced by environment variable name, and
+`${VAR}` / `${VAR:-default}` expansion is supported. Full reference:
+[docs/configuration.md](docs/configuration.md).
+
+```yaml
+version: 2
+models:
+  default:
+    provider: openai        # openai | openrouter | vllm | ollama | custom
+    model: gpt-4o-mini
+    api_key_env: OPENAI_API_KEY
+  local:
+    provider: ollama
+    model: qwen2.5:7b
+default_model: default
+
+servers:
+  exa:
+    transport: stdio
+    command: python
+    args: ["servers/exa_web_search.py"]
+    required_env: ["EXA_API_KEY"]
+    profiles: ["web", "research", "b2b", "hybrid"]
+    trusted: true
+    cost_per_call_usd: 0.005
+  remote_tools:
+    transport: streamable_http
+    url: "https://tools.example.com/mcp"
+    headers_env:
+      Authorization: "TOOLS_AUTH_HEADER"
+    profiles: ["research"]
+    trusted: false
+
+execution:
+  profile: web
+  max_steps: 8
+  max_usd: 0.25
+  max_repeated_tool_calls: 2
+```
+
+Built-in tool profiles are `web`, `research`, `scraping`, `b2b` and `hybrid`;
+custom profiles can be added under `tool_profiles`. Server entries can further
+restrict which profiles may use them (`profiles`) and which tools they expose
+(`tool_allowlist`).
+
+## Model providers
+
+Every provider uses the OpenAI-compatible Chat Completions API through
+`ChatOpenAI(use_responses_api=False)`. Presets only supply a default `base_url`
+and API-key environment variable; model names, capabilities and pricing always
+come from configuration:
+
+| Provider | Default base URL | API key env | Notes |
+| --- | --- | --- | --- |
+| `openai` | SDK default | `OPENAI_API_KEY` | |
+| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | |
+| `vllm` | `http://localhost:8000/v1` | none (placeholder key used) | Optional `api_key_env` |
+| `ollama` | `http://localhost:11434/v1` | none (placeholder key used) | Optional `api_key_env` |
+| `custom` | required `base_url` | optional `api_key_env` | Any OpenAI-compatible endpoint |
+
+`capabilities.tool_calling` is checked before routing to a model. Optional
+fallback models (`fallbacks`, up to three, validated against cycles) are wired
+through LangChain's `ModelFallbackMiddleware`.
+
+## Decision Intelligence Layer
+
+The Decision Engine is provider-independent and returns validated decisions; it
+never grants permissions. Permissions are enforced separately by the policy
+engine, and a decision can only make the boundary stricter (for example,
+requiring approval for a higher-risk call).
+
+- **Primitives:** `choice` (one of 2–255 options), `score` (ordered rubric of
+  2–10 levels) and `noul` (probability 0–1).
+- **Tasks:** `model_routing`, `tool_selection`, `risk_assessment`,
+  `result_evaluation`, `recovery`, `loop_control`. Each can be toggled under
+  `decisions.tasks`.
+- **Providers:** `deterministic` (default; explainable local rules),
+  `llm` (OpenAI-compatible chat endpoint), `local` (OpenAI-compatible local
+  endpoint without requiring a key) and `jev` (TypeSafe System One API over
+  plain HTTP; no SDK dependency).
+- **Confidence policy:** results below `min_confidence` use
+  `on_low_confidence: fallback | escalate | deny`. Provider errors fall back to
+  `fallback_provider` when configured.
+- **Jev wire contract:** `POST {base_url}/v1/systemone` with
+  `Authorization: Bearer $TYPESAFE_API_KEY` and
+  `{model, state, questions: {id: {type, instructions, criteria}}}`. Usage is
+  charged at the documented `$42` per billion input tokens (`$0.042` per
+  million); output is free. Missing usage fields are treated as unknown
+  (`None`), never as zero. Model IDs include `jev-latest` and `jev-1.16.0`.
+- **Telemetry and evaluation:** one JSONL record per decision attempt,
+  summaries and baseline agreement via `reactmcp.evaluation.decisions`.
+
+Details: [docs/decisions.md](docs/decisions.md).
+
+## Cost, security and observability
+
+- **CostGuard:** deterministic budget ledger with `max_usd` (default `0.25`).
+  Tool costs are charged before the call; model and decision usage is charged
+  after the response when providers report tokens. Missing prices or tokens are
+  recorded as *unpriced* calls rather than hidden as zero cost.
+- **Untrusted tool output:** MCP output reaches the model as a JSON envelope
+  `{"untrusted_tool_output": true, "source": "<server>.<tool>", "content": "..."}`
+  with secrets redacted and length bounded. This is defense in depth, not a
+  guarantee against prompt injection.
+- **Permissions and approvals:** allow/deny lists, per-tool/per-server costs,
+  approval patterns, cost-threshold approvals and untrusted-server approval
+  rules. Approvals require an explicit handler (`--interactive` in the CLI);
+  remote servers cannot self-approve and are not trusted by default.
+- **SSRF guard:** outbound URLs (standalone Firecrawl tools and library helper)
+  reject non-http(s) schemes, embedded credentials, control characters, local
+  hostnames and private/link-local/loopback/reserved addresses. DNS is resolved
+  before the request as a pre-flight check; it does not pin the address across
+  the connect.
+- **Tracing:** versioned JSONL traces (`schema_version: "1.0"`) in
+  `observability.trace_dir` (default `traces/<run_id>.jsonl`), with key-based and
+  pattern-based redaction plus size limits. Decision telemetry is written beside
+  the trace as `<run_id>.decisions.jsonl`.
+
+Details: [docs/security.md](docs/security.md).
+
+## Standalone MCP servers
+
+Both servers are self-contained under `servers/` and do not require the
+`reactmcp` agent extra. Tool names and environment variables from v1 are
+preserved.
+
+### Exa web search
+
+```bash
+uv sync --extra exa   # or: pip install "exa-py>=2.31,<3" mcp python-dotenv
+EXA_API_KEY=... python servers/exa_web_search.py
+# Streamable HTTP:
+EXA_API_KEY=... python servers/exa_web_search.py --transport streamable-http --port 8000 --path /mcp
+```
+
+Tools: `search_web`, `advanced_search_web`. `num_results` is optional
+(1–100, default 5); an explicit invalid value such as `0` raises a `ToolError`
+rather than silently using the default. Optional `num_results`,
+`include_domains`, `include_text` and `max_age_days` filters are validated;
+failures raise typed MCP tool errors instead of returning error strings.
+Environment: `EXA_API_KEY` (required), `EXA_TIMEOUT_SECONDS` (default 60),
+`MCP_TRANSPORT`, `MCP_HOST`, `MCP_PORT`, `MCP_PATH`.
+
+### Firecrawl
+
+```bash
+uv sync --extra firecrawl   # or: pip install "firecrawl-py>=4.63,<5" mcp python-dotenv
+FIRECRAWL_API_KEY=... python servers/fire_crawl.py
+```
+
+Tools: `scrape_url`, `crawl_website`, `check_crawl_status`, `map_website`,
+`extract_structured_data`. URLs are validated to be public http(s) targets
+before calling Firecrawl. Environment: `FIRECRAWL_API_KEY` (required),
+`FIRECRAWL_API_URL` (default `https://api.firecrawl.dev`),
+`FIRECRAWL_TIMEOUT_SECONDS` (default 120), plus the `MCP_*` transport variables
+above.
+
+### MCP host configuration (stdio)
+
+Claude Desktop and other hosts can launch the servers directly:
 
 ```json
 {
-  "websearch": {
-    "script": "web_search.py",
-    "encoding_error_handler": "ignore",
-    "description": "Web search capability using Exa API that provides real-time internet search results. Supports both basic and advanced search with filtering options including domain restrictions, text inclusion requirements, and date filtering. Returns formatted results with titles, URLs, publication dates, and content summaries.",
-    "required_env_vars": ["EXA_API_KEY"],
-    "active": true
-  },
-  "settings": {
-    "model": "gpt-4o",
-    "system_prompt_path": "system_prompt.txt"
+  "mcpServers": {
+    "websearch": {
+      "command": "python",
+      "args": ["path/to/ReActMCP/servers/exa_web_search.py"],
+      "env": { "EXA_API_KEY": "..." }
+    },
+    "firecrawl": {
+      "command": "python",
+      "args": ["path/to/ReActMCP/servers/fire_crawl.py"],
+      "env": { "FIRECRAWL_API_KEY": "..." }
+    }
   }
 }
 ```
 
-You can personalize or extend this configuration by modifying parameters such as default number of results or adding new MCP tools.
-
-### System Prompt
-
-The `system_prompt.txt` file configures the behavior and tone of your AI assistant. It guides responses to be friendly, engaging, and informative, with the inclusion of emojis. An example prompt is provided:
-
-```text
-You are a helpful, knowledgeable AI assistant with web search capabilities. Your goal is to provide accurate, comprehensive, and up-to-date information to users.
-Use lots of emojis and make your responses fun and engaging.
-
-## Available Search Tools
-
-- `search_web`: Basic web search that returns results based on a query
-- `advanced_search_web`: Advanced search with filtering options for domains, required text, and date ranges
-
-## Guidelines for Responding to Questions
-
-1. For current information or facts that might have changed since your training data, use the appropriate search tool to find the most recent and relevant information.
-
-2. Use `search_web` for general queries and `advanced_search_web` with appropriate filters for more specific needs.
-
-3. Formulate precise search queries to maximize result relevance.
-
-4. For recent information, use the `max_age_days` parameter in advanced search to limit results to recent publications.
-
-5. When targeting specific sources, use the `include_domains` parameter to focus your search.
-
-6. Cite sources by including URLs from search results.
-
-7. For insufficient or contradictory results, acknowledge limitations and explain findings.
-
-8. Break down complex topics into organized sections.
-
-9. Provide balanced perspectives on controversial topics.
-
-10. Be transparent about uncertainty rather than making up information.
-
-11. Maintain a helpful, informative, and conversational tone.
-
-## Response Quality Standards
-
-Your responses should be well-structured, factually accurate, and tailored to the user's level of understanding on the topic. Use the web search capabilities as your primary tools for accessing current information before responding to time-sensitive or factual queries.
-```
-
-Feel free to adjust the system prompt to align with your desired assistant behavior.
-
 ### Docker and Glama
 
-The published container runs the Exa MCP server over stdio. Build and run it
-with the API key supplied at runtime:
+The Docker image runs the Exa MCP server over stdio:
 
 ```bash
 docker build -t reactmcp-exa:local .
 docker run --rm -i -e EXA_API_KEY=your_exa_api_key_here reactmcp-exa:local
 ```
 
-The exact container command for MCP hosts is:
-
-```text
-docker run --rm -i -e EXA_API_KEY=your_exa_api_key_here reactmcp-exa:local
-```
-
-The Docker image entry point is `servers/exa_web_search.py`. `main.py` is the
-optional OpenAI/LangGraph host and is not the container MCP entry point.
-
-The repository includes `glama.json` with the maintainer identity used by
-Glama's claim flow. After merging it, repeat the Glama claim flow so Glama
-syncs the metadata and Dockerfile.
-
-To validate the image with MCP Inspector:
+Validate the image with MCP Inspector:
 
 ```bash
 npx @modelcontextprotocol/inspector docker run --rm -i -e EXA_API_KEY=your_exa_api_key_here reactmcp-exa:local
 ```
 
-Run the Inspector command from a terminal with Docker and Node.js installed.
+`glama.json` carries the maintainer identity used by Glama's claim flow. More
+details: [docs/mcp_servers.md](docs/mcp_servers.md).
 
----
+## Legacy v1 `mcp_config.json`
 
-## Usage
-
-### Running the Web Search Server
-
-The MCP servers is implemented in `servers` directory. To run a server, simply execute it :
+The legacy format is detected automatically and migrated in memory when loaded
+(`load_config`), and can be converted explicitly:
 
 ```bash
-python servers/exa_web_search.py
+reactmcp migrate-config --input mcp_config.json --output reactmcp.yaml
 ```
 
-This command will start the MCP server which listens for requests and exposes the following tools:
+The migration preserves server names, enable flags, required environment
+variables and the configured model, and writes absolute script paths independent
+of the working directory. It does not invent credentials or models; review the
+generated file before running. See [docs/migration.md](docs/migration.md).
 
-- **search_web**: Perform basic web searches.
-- **advanced_search_web**: Perform advanced web searches with filtering options.
+## Development
 
-### Testing the Tools
-
-Within `servers/exa_web_search.py`, a test function `test_search()` is provided (currently commented out) to demonstrate basic usage of the search capabilities. You can run this test by uncommenting the test execution block and using Python's asyncio runner:
-
-```python
-if __name__ == "__main__":
-    import asyncio
-    # Uncomment the following line to perform a test search
-    # asyncio.run(test_search())
-    mcp.run()
+```bash
+uv sync --all-extras
+uv run ruff format --check .
+uv run ruff check .
+uv run mypy
+uv run pytest -m "not network"    # offline unit, integration and regression tests
 ```
 
-This will print search results for sample queries and help you verify that the tool is functioning as expected.
+The test suite includes ten explicit regression tests in
+`tests/test_regressions.py` — dotenv override, `num_results or default`,
+exceptions as strings, blocking sync clients, configuration validation,
+provider presets, tool profiles and single-tool selection, budget accounting,
+SSRF validation and untrusted tool output — alongside broader unit, CLI, server
+and local MCP integration tests. CI runs lint, format, mypy and tests on Python
+3.11–3.13 plus a Docker build. See [docs/development.md](docs/development.md).
 
----
-## Claude Desktop Configuration:
-Configure Claude Desktop to use this server by adding the following to your configuration:
+## Documentation
 
-```json
-{
-  "mcpServers": {
-    "websearch": {
-         "command": "python",
-         "args": ["path/to/servers/exa_web_search.py"]
-       }
-  }
-}
-```
+- [Architecture](docs/architecture.md)
+- [Configuration](docs/configuration.md)
+- [Decision Intelligence Layer](docs/decisions.md)
+- [Security and cost controls](docs/security.md)
+- [MCP servers (Exa and Firecrawl)](docs/mcp_servers.md)
+- [Migration from v1](docs/migration.md)
+- [Development](docs/development.md)
+- [Exa server reference](docs/exa_docs.md)
+- [Firecrawl server reference](docs/fire_crawl_docs.md)
 
-## Troubleshooting
+## Known limitations
 
-- **Missing EXA_API_KEY:** Ensure that the `.env` file is properly set up with your valid Exa API key.
-- **Dependency Issues:** Verify that all necessary Python packages are installed (check your `requirements.txt` file). Reinstall packages if needed.
-- **API Errors:** If you encounter errors during web searches, check your network connection and verify the Exa API status.
-
----
+- Live Jev calls require `TYPESAFE_API_KEY`; without it the engine uses the
+  configured fallback provider. The repository tests verify the Jev wire
+  contract with mocked HTTP transports, not live TypeSafe calls.
+- The deterministic decision provider is a lexical/rule baseline, not a semantic
+  model; its confidence values reflect rule strength.
+- SSRF validation is a pre-flight DNS check and does not prevent DNS rebinding.
+- Untrusted-output envelopes and prompt instructions reduce but do not eliminate
+  prompt-injection risk; do not expose destructive tools without approvals.
+- Pricing fields are optional estimates configured by the operator; ReActMCP
+  does not fetch live provider pricing.
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
-
----
-
-## Contributing
-
-Contributions are welcome! If you have suggestions, bug fixes, or improvements, please open an issue or submit a pull request.
-
-Happy coding and enjoy building your personalized, multi-tool AI assistant with ReActMCP Web Search! 🚀😊
+MIT. See [LICENSE](LICENSE).
 
 ## Star History
 
