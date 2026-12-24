@@ -81,10 +81,10 @@ The Python services share the engine and local store. MCP lets the engine discov
 
 ## Quick start
 
-The current way to run ReActor is the CLI. You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/) and access to a compatible model. CI is configured for Python 3.11–3.13.
+The current way to run ReActor is the CLI. You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/) and access to a compatible model. CI is configured for Python 3.11–3.13. The commands below use the ReActor development branch.
 
 ```bash
-git clone https://github.com/mshojaei77/ReActMCP.git
+git clone --branch feat/reactor-desktop-m1 https://github.com/mshojaei77/ReActMCP.git
 cd ReActMCP
 uv sync --extra agent
 ```
@@ -115,7 +115,7 @@ For local inference, replace the `default` model settings with the following and
     model: qwen2.5:7b
 ```
 
-Use the name of a model available on your machine. ReActor does not download it for you or silently switch to a cloud provider.
+Use the name of a model available on your machine. ReActor does not download it for you. This example has no cloud fallback.
 
 ```bash
 uv run --extra agent reactor doctor --config reactor.local.yaml
