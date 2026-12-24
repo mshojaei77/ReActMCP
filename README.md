@@ -1,402 +1,153 @@
 # ReActor
 
-**Think. Act. Done.**
+**A local-first personal AI assistant built on an open tool ecosystem.**
 
-ReActor is a lightweight, local-first personal AI assistant for non-technical
-consumers. It independently completes real tasks — research, files, email,
-scheduling, browser work and more — with less chatting and more doing. It aims
-for Muse-level consumer functionality while targeting lower end-to-end latency,
-lower operating cost, lower memory/CPU use, stronger privacy and user control,
-greater model-provider independence, and simpler installation.
+ReActor is designed to help people turn a request into work they can review. Its Python engine, **ReActMCP**, connects tool-using agents to models and services through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io). Start with the CLI today, or build on the Python services for persistent conversations, memory and scheduled tasks.
 
-ReActor is a personal assistant, not an enterprise agent platform, developer
-framework or workflow automation tool. Its default execution model is a single
-ReAct loop — Reason → Act → Observe → Continue or Finish — with MCP as the
-capability boundary.
+The project is open source under the [MIT license](LICENSE). The consumer desktop app is a development goal. The repository currently documents the CLI and Python APIs as the ways to use ReActor.
 
-The engine is **ReActMCP**, open-source infrastructure for building reliable
-tool-using AI agents over the [Model Context Protocol (MCP)](https://modelcontextprotocol.io).
-ReActMCP owns MCP connectivity, tool discovery and profiles, a
-provider-independent Decision Intelligence Layer, execution policies, budget
-enforcement, security boundaries, observability and standalone Exa/Firecrawl
-MCP servers. It uses LangGraph's `create_agent` as the execution runtime rather
-than replacing it. ReActor adds the consumer desktop experience, personal memory,
-persistent tasks and integrations on top of that engine.
+[Get started](#get-started) · [What works today](#what-works-today) · [Contribute](#contribute) · [Partner with ReActor](#model-and-tool-providers) · [Roadmap](#roadmap)
 
-**Engine version 2.0.0** is a breaking modernization. Legacy `mcp_config.json`
-files can be migrated; see [docs/migration.md](docs/migration.md). The Python
-package and `reactmcp` CLI remain available for compatibility; the consumer
-command is `reactor`.
+## Why ReActor
 
-## What is in this repository
+Useful AI work often crosses several boundaries. A model needs access to information and tools, users need to know what it can do, and a long-running assistant needs a way to retain context between sessions.
 
-- **Library and CLI (`src/reactmcp`)** — `reactor run`, `tools`, `doctor` and
-  `migrate-config` (with the `reactmcp` command kept compatible), built on
-  Pydantic v2, the official MCP SDK v2 and LangChain/LangGraph.
-- **Standalone MCP servers (`servers/`)** — Exa web search and Firecrawl
-  scraping/crawling/extraction servers that preserve their existing tool names
-  and environment variables and now speak stdio and Streamable HTTP.
-- **Decision Intelligence Layer** — typed `choice` / `score` / `noul`
-  decisions with deterministic, LLM/local and optional Jev (TypeSafe System One)
-  providers, confidence policies, telemetry and evaluation helpers.
-- **Safety and cost controls** — permission policies, approval gates, untrusted
-  tool-output envelopes, SSRF pre-flight validation, secret redaction,
-  versioned JSONL traces and a `CostGuard` budget ledger (`max_usd` defaults to
-  `$0.25`).
+ReActor brings those pieces together in a local-first foundation. It combines a model-configurable agent runtime with explicit tool permissions, cost tracking, local personal storage and persistent task state. MCP makes it possible to connect additional tools without binding the assistant to a single provider.
 
-## Requirements
+The product direction is a simple personal assistant for research and everyday knowledge work, with a Windows-first desktop experience planned. The engine is available now. A packaged consumer installer and full desktop workflow are not yet established as released deliverables.
 
-- Python 3.11+ (3.11, 3.12 and 3.13 are tested in CI)
-- [uv](https://docs.astral.sh/uv/) (recommended) or pip
-- Optional API keys: OpenAI-compatible model key, `EXA_API_KEY`,
-  `FIRECRAWL_API_KEY`, and optionally `TYPESAFE_API_KEY` for Jev decisions.
+## What works today
 
-## Installation
+| Capability | Current scope |
+| --- | --- |
+| Agent runs | Run a goal from the CLI with a configured model and discovered MCP tools. Inspect results, status, budget and traces. |
+| Model choice | Configure OpenAI, OpenRouter, Ollama, vLLM or a custom OpenAI-compatible endpoint. Local inference requires a running compatible endpoint and a tool-capable model. |
+| Web tools | Standalone Exa search and Firecrawl scraping, crawling and extraction MCP servers are available with provider credentials. |
+| Personal state | Python services persist conversations and memories in local SQLite, with lexical search, provenance, export and deletion. |
+| Scheduled tasks | The Python task engine supports local schedules, approvals, cancellation and recovery. Tasks run while an engine process is active. |
+| Integrations | A curated catalog and connection registry describe setup and trust requirements. Some entries still require configuration or external OAuth registration. |
+| Controls | Tool policies, approval gates, bounded execution, cost accounting and redacted traces help make agent runs inspectable. |
+| Decision layer | Configurable decisions support model routing, risk assessment and result evaluation. Permission checks remain separate. |
+
+Personal chat and task services are available through the Python API. The current chat service returns a completed turn, and the catalog does not imply that every listed connector has a working login flow. See the [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) for verified scope and open work.
+
+## Get started
+
+### Run with a model
+
+You need Python 3.11 or newer, [uv](https://docs.astral.sh/uv/), and access to a compatible model. Python 3.11–3.13 are covered by the repository's CI configuration.
 
 ```bash
 git clone https://github.com/mshojaei77/ReActMCP.git
 cd ReActMCP
-uv sync --all-extras
+uv sync --extra agent
 ```
 
-This installs both commands: `reactor` (consumer-facing) and `reactmcp`
-(compatibility). Or with pip:
-
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate  |  POSIX: source .venv/bin/activate
-pip install -e ".[agent,exa,firecrawl]"
-# Jev uses plain HTTP (httpx); the empty `jev` extra exists for discoverability.
-```
-
-Extras are intentionally separate so each standalone MCP server stays small:
-
-| Extra | Installs | Used for |
-| --- | --- | --- |
-| *(base)* | Pydantic, MCP SDK, httpx, jsonschema, PyYAML, python-dotenv | Config, CLI diagnostics, MCP client, Jev provider, standalone MCP servers |
-| `agent` | LangChain 1.x, LangChain OpenAI, LangGraph | `reactor run` and `main.py` shim |
-| `exa` | `exa-py` 2.x | Exa web search server |
-| `firecrawl` | `firecrawl-py` 4.x | Firecrawl server |
-| `jev` | *(empty)* | Marks Jev support; Jev is implemented with `httpx` |
-| `dev` | pytest, pytest-asyncio, ruff, mypy, coverage tooling | Development |
-
-## Quickstart
-
-1. Copy the example configuration or migrate the legacy one:
-
-   ```bash
-   cp reactmcp.yaml my-reactor.yaml   # or edit reactmcp.yaml
-   # or convert the v1 file:
-   reactor migrate-config --input mcp_config.json --output reactmcp.yaml
-   ```
-
-2. Provide credentials in the environment or a `.env` file. Existing
-   environment variables are never overridden by `.env`:
-
-   ```env
-   OPENAI_API_KEY=...
-   EXA_API_KEY=...
-   FIRECRAWL_API_KEY=...
-   ```
-
-3. Check configuration, credentials and installed extras:
-
-   ```bash
-   reactor doctor --config reactmcp.yaml
-   reactor doctor --config reactmcp.yaml --json
-   ```
-
-4. Inspect which tools the active profile selects:
-
-   ```bash
-   reactor tools --config reactmcp.yaml --profile web
-   ```
-
-5. Run a goal:
-
-   ```bash
-   reactor run "Summarize the latest changes in the MCP specification" --config reactmcp.yaml
-   reactor run "..." --profile research --model default --max-usd 0.10 --json
-   reactor run "..." --interactive   # prompt before calls that need approval
-   ```
-
-`python -m reactmcp ...` and the `reactmcp` command work the same way for
-existing installations. `python main.py "<goal>"` is kept as a deprecated shim
-that forwards to `reactmcp run`.
-
-Exit codes: `0` for `ok` or `needs_review`, `1` for runtime failure
-(`error`, `max_steps`, `budget_exceeded`), `2` for configuration or usage errors.
-
-## Configuration overview
-
-Configuration is strict YAML (JSON is valid YAML) validated by Pydantic. Unknown
-keys fail, credentials are referenced by environment variable name, and
-`${VAR}` / `${VAR:-default}` expansion is supported. Full reference:
-[docs/configuration.md](docs/configuration.md).
+Create a file named `reactor.local.yaml` in the repository root with this configuration for a local Ollama endpoint.
 
 ```yaml
 version: 2
 models:
   default:
-    provider: openai        # openai | openrouter | vllm | ollama | custom
-    model: gpt-4o-mini
-    api_key_env: OPENAI_API_KEY
-  local:
     provider: ollama
     model: qwen2.5:7b
 default_model: default
-
-servers:
-  exa:
-    transport: stdio
-    command: python
-    args: ["servers/exa_web_search.py"]
-    required_env: ["EXA_API_KEY"]
-    profiles: ["web", "research", "b2b", "hybrid"]
-    trusted: true
-    cost_per_call_usd: 0.005
-  remote_tools:
-    transport: streamable_http
-    url: "https://tools.example.com/mcp"
-    headers_env:
-      Authorization: "TOOLS_AUTH_HEADER"
-    profiles: ["research"]
-    trusted: false
-
 execution:
-  profile: web
-  max_steps: 8
   max_usd: 0.25
-  max_repeated_tool_calls: 2
 ```
 
-Built-in tool profiles are `web`, `research`, `scraping`, `b2b` and `hybrid`;
-custom profiles can be added under `tool_profiles`. Server entries can further
-restrict which profiles may use them (`profiles`) and which tools they expose
-(`tool_allowlist`).
-
-## Model providers
-
-Every provider uses the OpenAI-compatible Chat Completions API through
-`ChatOpenAI(use_responses_api=False)`. Presets only supply a default `base_url`
-and API-key environment variable; model names, capabilities and pricing always
-come from configuration:
-
-| Provider | Default base URL | API key env | Notes |
-| --- | --- | --- | --- |
-| `openai` | SDK default | `OPENAI_API_KEY` | |
-| `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | |
-| `vllm` | `http://localhost:8000/v1` | none (placeholder key used) | Optional `api_key_env` |
-| `ollama` | `http://localhost:11434/v1` | none (placeholder key used) | Optional `api_key_env` |
-| `custom` | required `base_url` | optional `api_key_env` | Any OpenAI-compatible endpoint |
-
-`capabilities.tool_calling` is checked before routing to a model. Optional
-fallback models (`fallbacks`, up to three, validated against cycles) are wired
-through LangChain's `ModelFallbackMiddleware`.
-
-## Decision Intelligence Layer
-
-The Decision Engine is provider-independent and returns validated decisions; it
-never grants permissions. Permissions are enforced separately by the policy
-engine, and a decision can only make the boundary stricter (for example,
-requiring approval for a higher-risk call).
-
-- **Primitives:** `choice` (one of 2–255 options), `score` (ordered rubric of
-  2–10 levels) and `noul` (probability 0–1).
-- **Tasks:** `model_routing`, `tool_selection`, `risk_assessment`,
-  `result_evaluation`, `recovery`, `loop_control`. Each can be toggled under
-  `decisions.tasks`.
-- **Providers:** `deterministic` (default; explainable local rules),
-  `llm` (OpenAI-compatible chat endpoint), `local` (OpenAI-compatible local
-  endpoint without requiring a key) and `jev` (TypeSafe System One API over
-  plain HTTP; no SDK dependency).
-- **Confidence policy:** results below `min_confidence` use
-  `on_low_confidence: fallback | escalate | deny`. Provider errors fall back to
-  `fallback_provider` when configured.
-- **Jev wire contract:** `POST {base_url}/v1/systemone` with
-  `Authorization: Bearer $TYPESAFE_API_KEY` and
-  `{model, state, questions: {id: {type, instructions, criteria}}}`. Usage is
-  charged at the documented `$42` per billion input tokens (`$0.042` per
-  million); output is free. Missing usage fields are treated as unknown
-  (`None`), never as zero. Model IDs include `jev-latest` and `jev-1.16.0`.
-- **Telemetry and evaluation:** one JSONL record per decision attempt,
-  summaries and baseline agreement via `reactmcp.evaluation.decisions`.
-
-Details: [docs/decisions.md](docs/decisions.md).
-
-## Cost, security and observability
-
-- **CostGuard:** deterministic budget ledger with `max_usd` (default `0.25`).
-  Tool costs are charged before the call; model and decision usage is charged
-  after the response when providers report tokens. Missing prices or tokens are
-  recorded as *unpriced* calls rather than hidden as zero cost.
-- **Untrusted tool output:** MCP output reaches the model as a JSON envelope
-  `{"untrusted_tool_output": true, "source": "<server>.<tool>", "content": "..."}`
-  with secrets redacted and length bounded. This is defense in depth, not a
-  guarantee against prompt injection.
-- **Permissions and approvals:** allow/deny lists, per-tool/per-server costs,
-  approval patterns, cost-threshold approvals and untrusted-server approval
-  rules. Approvals require an explicit handler (`--interactive` in the CLI);
-  remote servers cannot self-approve and are not trusted by default.
-- **SSRF guard:** outbound URLs (standalone Firecrawl tools and library helper)
-  reject non-http(s) schemes, embedded credentials, control characters, local
-  hostnames and private/link-local/loopback/reserved addresses. DNS is resolved
-  before the request as a pre-flight check; it does not pin the address across
-  the connect.
-- **Tracing:** versioned JSONL traces (`schema_version: "1.0"`) in
-  `observability.trace_dir` (default `traces/<run_id>.jsonl`), with key-based and
-  pattern-based redaction plus size limits. Decision telemetry is written beside
-  the trace as `<run_id>.decisions.jsonl`.
-
-Details: [docs/security.md](docs/security.md).
-
-## Standalone MCP servers
-
-Both servers are self-contained under `servers/` and do not require the
-`reactmcp` agent extra. Tool names and environment variables from v1 are
-preserved.
-
-### Exa web search
+Start Ollama and make sure the named model is available. Replace the model name with one installed on your machine that supports tool calling. ReActor does not download the model for you.
 
 ```bash
-uv sync --extra exa   # or: pip install "exa-py>=2.31,<3" mcp python-dotenv
-EXA_API_KEY=... python servers/exa_web_search.py
-# Streamable HTTP:
-EXA_API_KEY=... python servers/exa_web_search.py --transport streamable-http --port 8000 --path /mcp
+uv run --extra agent reactor doctor --config reactor.local.yaml
+uv run --extra agent reactor run "Help me plan a focused workday" --config reactor.local.yaml
 ```
 
-Tools: `search_web`, `advanced_search_web`. `num_results` is optional
-(1–100, default 5); an explicit invalid value such as `0` raises a `ToolError`
-rather than silently using the default. Optional `num_results`,
-`include_domains`, `include_text` and `max_age_days` filters are validated;
-failures raise typed MCP tool errors instead of returning error strings.
-Environment: `EXA_API_KEY` (required), `EXA_TIMEOUT_SECONDS` (default 60),
-`MCP_TRANSPORT`, `MCP_HOST`, `MCP_PORT`, `MCP_PATH`.
+For a remote model, change `provider` to `openai`, set `model` to a model available to your account, and add `api_key_env: OPENAI_API_KEY` under the model. Set `OPENAI_API_KEY` in your environment or in a local `.env` file. Existing environment variables take precedence. Keep credentials out of configuration files and Git.
 
-### Firecrawl
+### Add web research
+
+The example `reactmcp.yaml` configures Exa and Firecrawl. Install their extras and set `EXA_API_KEY` and `FIRECRAWL_API_KEY` in your environment or local `.env` before using it. Provider usage can incur charges.
 
 ```bash
-uv sync --extra firecrawl   # or: pip install "firecrawl-py>=4.63,<5" mcp python-dotenv
-FIRECRAWL_API_KEY=... python servers/fire_crawl.py
+uv sync --extra agent --extra exa --extra firecrawl
+uv run --extra agent --extra exa --extra firecrawl reactor doctor --config reactmcp.yaml
+uv run --extra agent --extra exa --extra firecrawl reactor tools --config reactmcp.yaml --profile research
+uv run --extra agent --extra exa --extra firecrawl reactor run "Find recent developments in MCP and summarize the sources" --config reactmcp.yaml --profile research --interactive
 ```
 
-Tools: `scrape_url`, `crawl_website`, `check_crawl_status`, `map_website`,
-`extract_structured_data`. URLs are validated to be public http(s) targets
-before calling Firecrawl. Environment: `FIRECRAWL_API_KEY` (required),
-`FIRECRAWL_API_URL` (default `https://api.firecrawl.dev`),
-`FIRECRAWL_TIMEOUT_SECONDS` (default 120), plus the `MCP_*` transport variables
-above.
+The CLI can also print structured results with `--json`. Use `reactor --help` for commands and `reactor run --help` for run options. The `reactmcp` command and `reactmcp` Python package remain available for compatibility.
 
-### MCP host configuration (stdio)
+## How it fits together
 
-Claude Desktop and other hosts can launch the servers directly:
+```text
+CLI -----------------------> Agent runtime
+                                  ^
+Python application -> ChatService-+
+        |
+        +-> PersonalStore
+        +-> TaskEngine
+        +-> IntegrationStore
 
-```json
-{
-  "mcpServers": {
-    "websearch": {
-      "command": "python",
-      "args": ["path/to/ReActMCP/servers/exa_web_search.py"],
-      "env": { "EXA_API_KEY": "..." }
-    },
-    "firecrawl": {
-      "command": "python",
-      "args": ["path/to/ReActMCP/servers/fire_crawl.py"],
-      "env": { "FIRECRAWL_API_KEY": "..." }
-    }
-  }
-}
+Agent runtime -> Policies, budgets and traces
+              -> Model endpoints and MCP servers
 ```
 
-### Docker and Glama
+The personal services and the CLI share the existing engine. The personal store uses SQLite on the local filesystem by default. Models and connected tools can receive data when configured and invoked, so choose providers and permissions with the data in mind.
 
-The Docker image runs the Exa MCP server over stdio:
+For implementation details, see [architecture](docs/architecture.md), [chat sessions](docs/assistant-sessions.md), [personal storage](docs/personal-storage.md), [tasks](docs/tasks.md) and [integrations](docs/integrations.md).
 
-```bash
-docker build -t reactmcp-exa:local .
-docker run --rm -i -e EXA_API_KEY=your_exa_api_key_here reactmcp-exa:local
-```
+The Exa and Firecrawl servers can also run independently as MCP servers. See the [MCP server guide](docs/mcp_servers.md) for stdio and Streamable HTTP setup. To convert a legacy configuration, use `reactor migrate-config --input mcp_config.json --output reactmcp.yaml` and review the result before running it.
 
-Validate the image with MCP Inspector:
+## For investors and collaborators
 
-```bash
-npx @modelcontextprotocol/inspector docker run --rm -i -e EXA_API_KEY=your_exa_api_key_here reactmcp-exa:local
-```
+Our product thesis is that a personal assistant becomes more useful when people can choose where inference runs, connect the tools they already use, and inspect what the assistant does. ReActor is building the underlying capabilities in an open, provider-flexible engine, with a consumer desktop experience as the next product milestone.
 
-`glama.json` carries the maintainer identity used by Glama's claim flow. More
-details: [docs/mcp_servers.md](docs/mcp_servers.md).
+The current evidence is the CLI, the Python personal services and the repository's automated checks. The [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) records milestone status and test evidence. Desktop distribution, onboarding and end-to-end consumer validation remain work to demonstrate.
 
-## Legacy v1 `mcp_config.json`
+We welcome conversations about product direction, evaluation partnerships and early funding for desktop delivery, reliability and provider testing. The next product milestone is a real installation-to-conversation workflow. Useful measures for that work include task completion, time to a useful answer, cost per task and user control over sensitive actions.
 
-The legacy format is detected automatically and migrated in memory when loaded
-(`load_config`), and can be converted explicitly:
+## Model and tool providers
 
-```bash
-reactor migrate-config --input mcp_config.json --output reactmcp.yaml
-```
+We would like to work with **LLM inference, web search, crawling and related API providers** on practical integrations. If you offer developer credits, research access or a pilot program, we would welcome a discussion about supporting
 
-The migration preserves server names, enable flags, required environment
-variables and the configured model, and writes absolute script paths independent
-of the working directory. It does not invent credentials or models; review the
-generated file before running. See [docs/migration.md](docs/migration.md).
+- Model compatibility and tool-calling tests across local and hosted endpoints.
+- Search and extraction evaluations using real research tasks.
+- Usage and cost reporting, failure handling and clear setup instructions for users.
 
-## Development
+A useful introduction includes the API or MCP endpoint, authentication approach, rate limits, available credits and any evaluation or attribution requirements. We can discuss a scoped pilot and share findings as the integration is tested. Please use [GitHub Issues](https://github.com/mshojaei77/ReActMCP/issues) for a public introduction. For a private conversation, ask the maintainer for a contact channel through an issue or visit their [GitHub profile](https://github.com/mshojaei77). Never post credentials or private test data in an issue.
+
+## Contribute
+
+We welcome focused contributions to the engine, MCP integrations, personal services, tests and documentation. Good starting points include improving provider compatibility, covering failure cases and making setup easier to follow.
 
 ```bash
 uv sync --all-extras
 uv run ruff format --check .
 uv run ruff check .
 uv run mypy
-uv run pytest -m "not network"    # offline unit, integration and regression tests
+uv run pytest -m "not network"
 ```
 
-The test suite includes ten explicit regression tests in
-`tests/test_regressions.py` — dotenv override, `num_results or default`,
-exceptions as strings, blocking sync clients, configuration validation,
-provider presets, tool profiles and single-tool selection, budget accounting,
-SSRF validation and untrusted tool output — alongside broader unit, CLI, server
-and local MCP integration tests. CI runs lint, format, mypy and tests on Python
-3.11–3.13 plus a Docker build. See [docs/development.md](docs/development.md).
+Open an [issue](https://github.com/mshojaei77/ReActMCP/issues) to discuss a change or send a focused pull request with tests. See [development](docs/development.md) for the test layout and [configuration](docs/configuration.md) for the contracts.
 
-## Documentation
+## Roadmap
 
-- [Architecture](docs/architecture.md)
-- [Configuration](docs/configuration.md)
-- [Decision Intelligence Layer](docs/decisions.md)
-- [Security and cost controls](docs/security.md)
-- [MCP servers (Exa and Firecrawl)](docs/mcp_servers.md)
-- [Migration from v1](docs/migration.md)
-- [Development](docs/development.md)
-- [Personal storage and memory](docs/personal-storage.md)
-- [Persistent tasks and scheduling](docs/tasks.md)
-- [Integration catalog and connections](docs/integrations.md)
-- [Chat sessions and context assembly](docs/assistant-sessions.md)
-- [Exa server reference](docs/exa_docs.md)
-- [Firecrawl server reference](docs/fire_crawl_docs.md)
+The [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) is the source of truth for milestone status.
 
-## Known limitations
+- **Foundation:** Harden the engine and preserve the existing CLI and MCP interfaces.
+- **Personal assistant:** Extend the verified storage, chat, task and integration foundations into a usable desktop experience.
+- **Desktop:** Build and validate the Windows-first application, sidecar packaging, onboarding and real-provider workflows.
+- **Further capabilities:** Explore browser and computer interaction, voice, reusable skills and companion access after the core experience is validated.
 
-- Live Jev calls require `TYPESAFE_API_KEY`; without it the engine uses the
-  configured fallback provider. The repository tests verify the Jev wire
-  contract with mocked HTTP transports, not live TypeSafe calls.
-- The deterministic decision provider is a lexical/rule baseline, not a semantic
-  model; its confidence values reflect rule strength.
-- SSRF validation is a pre-flight DNS check and does not prevent DNS rebinding.
-- Untrusted-output envelopes and prompt instructions reduce but do not eliminate
-  prompt-injection risk; do not expose destructive tools without approvals.
-- Pricing fields are optional estimates configured by the operator; ReActMCP
-  does not fetch live provider pricing.
+## Security and further reading
+
+Review [security and cost controls](docs/security.md) before connecting tools. Permission policies do not sandbox a server, and untrusted tool output can still contain prompt injection. Budget estimates depend on available pricing and usage data. Local storage is not encrypted by the application; protect your device and exports accordingly.
+
+- [Configuration reference](docs/configuration.md) · [Model decisions](docs/decisions.md)
+- [MCP servers](docs/mcp_servers.md) · [Exa](docs/exa_docs.md) · [Firecrawl](docs/fire_crawl_docs.md)
+- [Migration from v1](docs/migration.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
-
-## Star History
-
-<a href="https://www.star-history.com/#mshojaei77/ReActMCP&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=mshojaei77/ReActMCP&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=mshojaei77/ReActMCP&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=mshojaei77/ReActMCP&type=Date" />
- </picture>
-</a>
+[MIT](LICENSE)
