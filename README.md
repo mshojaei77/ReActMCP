@@ -25,7 +25,7 @@
 >
 > [Discuss a sponsorship or integration](https://github.com/mshojaei77/ReActMCP/issues/new?title=API%20credits%20or%20technology%20partnership) · [See the partnership opportunities](#api-credit-sponsors--technology-partners)
 
-ReActor is designed to help people turn a request into work they can review. Its Python engine, **ReActMCP**, connects a ReAct agent to models and tools through the [Model Context Protocol](https://modelcontextprotocol.io/). The CLI and Python services are available today. A Windows-first consumer desktop app is in development and has no published installer in this repository.
+ReActor is designed to help people turn a request into work they can review. Its Python engine, **ReActMCP**, connects a ReAct agent to models and tools through the [Model Context Protocol](https://modelcontextprotocol.io/). The CLI and Python services are available on the [ReActor v2 development branch](https://github.com/mshojaei77/ReActMCP/tree/feat/reactor-desktop-m1). A Windows-first consumer desktop app is planned. No packaged installer is published here.
 
 ## Why ReActor?
 
@@ -46,16 +46,16 @@ The goal is a lightweight experience for everyday research and knowledge work. L
 | Persistent tasks | Python API | Schedule work, inspect state, request approval and cancel through the task engine. The engine must be running to execute tasks. |
 | Permissions and cost controls | Available | Apply tool policies and approval gates, track reported usage and inspect redacted traces. Unpriced usage remains unpriced. |
 | Integration catalog | Python API | Review setup and trust requirements and manage connection records. Some catalog entries still need configuration or OAuth registration. |
-| Desktop experience | In development | A Windows-first app is planned around the existing engine. No packaged release is published here. |
+| Desktop experience | Planned | A Windows-first app is planned around the existing engine. No packaged release is published here. |
 | Interactive spaces, voice and computer use | Planned | Explore richer interaction after the core desktop workflow is validated. |
 
-The [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) records milestone evidence and open work. Its verified chat-service checkpoint reported **310 offline tests passing** and strict type checking clean across 43 source files. This is engineering evidence for that checkpoint. Live-provider and desktop acceptance remain separate work.
+The [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md) records milestone evidence and open work. Its verified chat-service checkpoint reported **310 offline tests passing** and strict type checking clean across 43 source files. This is engineering evidence for that checkpoint. Live-provider and desktop acceptance remain separate work.
 
 ## How it fits together
 
 ```mermaid
 flowchart TD
-    Desktop["Desktop app · in development"]:::planned
+    Desktop["Desktop app · planned"]:::planned
     CLI["CLI / Python API"]
     Personal["Personal services<br/>chat, memory, tasks"]
     Store[("Local SQLite")]
@@ -77,7 +77,7 @@ flowchart TD
 
 The Python services share the engine and local store. MCP lets the engine discover and call configured tools. Policies govern tool access, while model and tool costs depend on available usage and pricing data.
 
-[Architecture](docs/architecture.md) · [Chat sessions](docs/assistant-sessions.md) · [Personal storage](docs/personal-storage.md) · [Tasks](docs/tasks.md) · [Integrations](docs/integrations.md)
+[Architecture](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/architecture.md) · [Chat sessions](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/assistant-sessions.md) · [Personal storage](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/personal-storage.md) · [Tasks](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/tasks.md) · [Integrations](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/integrations.md)
 
 ## Quick start
 
@@ -134,11 +134,11 @@ uv run --extra agent --extra exa --extra firecrawl reactor run "Find recent deve
 
 The example uses external APIs and can incur charges. Use `reactor run --help` for budget and output options. The `reactmcp` command remains available for compatibility.
 
-[Configuration guide](docs/configuration.md) · [MCP server guide](docs/mcp_servers.md) · [Migration from v1](docs/migration.md)
+[Configuration guide](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/configuration.md) · [MCP server guide](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/mcp_servers.md) · [Migration from v1](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/migration.md)
 
 ## Roadmap
 
-The [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md) tracks the work and its verification. No release dates are set here.
+The [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md) tracks the work and its verification. No release dates are set here.
 
 - **Engine foundation** — Harden tool permissions, cost accounting and safe retries while preserving the CLI and MCP interfaces.
 - **Personal context** — Build on durable conversations, memory and task state so the assistant can retain context between sessions.
@@ -157,7 +157,7 @@ Engineers, designers, technical writers and people testing the setup are welcome
 - **Security and evaluation** — Privacy boundaries, regression tests and reproducible benchmarks.
 - **Documentation** — Setup guides, examples and localization.
 
-Start with [open issues](https://github.com/mshojaei77/ReActMCP/issues), [development instructions](docs/development.md) or the [implementation ledger](docs/engineering/IMPLEMENTATION_LEDGER.md). Discuss a larger change in an issue before opening a focused pull request.
+Start with [open issues](https://github.com/mshojaei77/ReActMCP/issues), [development instructions](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/development.md) or the [implementation ledger](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/engineering/IMPLEMENTATION_LEDGER.md). Discuss a larger change in an issue before opening a focused pull request.
 
 ```bash
 uv sync --all-extras
@@ -212,6 +212,6 @@ For a useful first conversation, share the service or endpoint, authentication a
 
 ## Security and license
 
-Review [security and cost controls](docs/security.md) before connecting tools. Tool permissions do not sandbox a server, and untrusted output can contain prompt injection. Local storage is not encrypted by the application. Protect your device and exports accordingly.
+Review [security and cost controls](https://github.com/mshojaei77/ReActMCP/blob/feat/reactor-desktop-m1/docs/security.md) before connecting tools. Tool permissions do not sandbox a server, and untrusted output can contain prompt injection. Local storage is not encrypted by the application. Protect your device and exports accordingly.
 
 ReActor is available under the [MIT license](LICENSE).
