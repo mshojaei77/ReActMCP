@@ -1,16 +1,53 @@
-# ReActor Implementation Ledger
+# ReActor implementation ledger
 
-**Product:** ReActor — Think. Act. Done.
-**Engine foundation:** `mshojaei77/ReActMCP` v2.0.0 (this repository)
-**Delivery branch:** `feat/reactor-desktop-m1`
-**Last updated:** 2026-12-26
+**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · implementation baseline `1217b42` plus the local work described below.
 
-Current build: validate providers, enforce trusted retries and budgets, connect
-personal services to a native WebView2 window, exercise real workflows, package
-Windows and record evidence. Sections below are historical checkpoints.
+Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
-This is the single implementation ledger. `Implemented` means code exists; `Verified`
-means tests/acceptance evidence exists. Never treat one as the other.
+**Release state** — No verified desktop workflow or Windows installer. Start with M2 and M3 together. Restore a launchable sidecar, complete a real native handshake, then prove S01 before extending the UI. Continue M1 failure checks alongside that work.
+
+## Current checklist
+
+DONE requires implementation and the specified verification for that item. PARTIAL means some implementation or evidence exists. TODO means the target work is outstanding. BLOCKED requires a concrete external obstacle and recovery condition. A defect with an available fix remains actionable. Check a box only for DONE. The [evidence levels](PLAN.md#evidence-levels) describe individual checks, independently of milestone status.
+
+| Item | Status | Implementation evidence | Verification evidence | Remaining work and exit check | Dependencies and blockers |
+|---|---|---|---|---|---|
+| [ ] M1 — ReAct engine hardening | PARTIAL | `c139d0c` atomic tool charges and compatibility alias. `1217b42` changes invoker, manager, runtime, adapters, trace creation, Firecrawl and personal services. | Batch A and E historical offline checks. Focused changes and reruns below. | Unify retry allowance, enforce end-to-end limits, verify concurrent attempts, downstream errors and unsafe replay. Run current quality gates. | Existing CLI, manager and fake-provider fixtures. Runtime has further local edits. |
+| [ ] M2 — Tauri 2 / Rust desktop host | PARTIAL | Local `desktop/src-tauri/src/{lib,commands,sidecar,models}.rs`, Cargo and Tauri config. | Static ownership and shutdown defects. Offline Cargo resolution failed before compilation. | Fix child ownership, handshake, stderr drainage, restart and shutdown. Prove native launch, crash recovery and quit. | Rust/MSVC, locked crates, WebView2, pnpm and M3 entrypoint. Online build outcome unknown. |
+| [ ] M3 — Versioned JSON-RPC IPC and streaming chat | PARTIAL | Local `src/reactmcp/desktop/` v1 protocol, dispatcher, backend and entrypoint. Local observer hooks in runtime and model factory. | Direct streaming probe only. Local `tests/test_desktop_protocol.py` exists without a recorded pass for this tree. | Repair startup, implement negotiated v2, connect deltas, test interleaving and real cancellation. Complete S01 and restart. | M1–M2. Missing `reactmcp.desktop.workspace` import target. Backend advertises streaming false. |
+| [ ] M4 — MCP execution, activity events and approvals | PARTIAL | `mcp/manager.py`, `agents/invoker.py`, `core/policies.py`, tracer and CLI approval handler. Local dispatcher registers `approval.respond`. | Historical local MCP and policy checks, focused reruns below. No desktop approval evidence. | Connect approval futures, scoped expiry, activity and execution summaries. Prove S09 and trace S11. | M1, M3. Local backend currently rejects approval responses without a pending approval implementation. |
+| [ ] M5 — Exa, Firecrawl and Jina research orchestration | PARTIAL | `servers/exa_web_search.py` and `servers/fire_crawl.py`. Jina appears in a local probe only. | Direct API observations below. No integrated research acceptance. | Add Jina Reader tool, source provenance, bounded orchestration and consent-aware failover. Run S02–S04. | M4, model profile, provider availability and bounded quotas. |
+| [ ] M6 — Model management and OpenRouter Decisions / Jev integration | PARTIAL | `providers/models/`, `decisions/engine.py` and deterministic, LLM/local and Jev providers. Local provider status reads. | Primary and decision probes below. Jev wire evidence is mocked. | Bind environment profiles, vault, discovery, native Decisions adapter and other providers. Verify confidence, cost reconciliation and S05. | M1, M3–M4. Existing probe sends decision model to wrong endpoint. Additional provider credentials unverified. |
+| [ ] M7 — Persistent conversations and personal memory | PARTIAL | `bbc76c5` SQLite/FTS store, `3103ed4` chat and agent adapter, `1217b42` context change. | Batches B and E cover offline persistence and chat. No live cross-conversation recall. | Finish archive, search UI, memory lifecycle, import, migrations and rollback. Prove S01, S07 and recovery. | M3, isolated old-schema and corrupt backup fixtures. |
+| [ ] M8 — Background tasks and scheduling | PARTIAL | `personal/tasks.py` claim, schedule, approval and recovery logic in `bbc76c5`, changes in `1217b42`. Local task list/get/cancel handlers. | Batch C offline tests. No running desktop scheduler demonstrated. | Start and stop real runners, fence leases, test recurrence, consent, missed schedules, recovery, tray and notifications in S08. | M1, M4, M6–M7. A health flag alone cannot establish scheduler readiness. |
+| [ ] M9 — Integrations, filesystem and document workflows | PARTIAL | `f03a8fe` catalog and connection store. Local catalog, list and enable handlers. | Batch D offline registry evidence. No connected filesystem or artifact workflow verified. | Bind connections to runtime discovery, add permissions, GitHub, native grants, document readers and verified exports. Run S06 and S09. | M4–M8, approved workspace, optional OAuth registration for selected connectors. |
+| [ ] M10 — Consumer UI/UX | TODO | Local `desktop/src/App.tsx` contains the starter greeting. No six-workspace consumer UI. | Source review shows `greet` does not match registered Rust commands. No UI pass. | Build Chat first, then Tasks, Memory, Integrations, Activity and Settings. Prove S11, keyboard, themes, DPI and error recovery. | M2–M9 incrementally. No need to wait for all services to begin chat. |
+| [ ] M11 — Security, reliability and failure recovery | PARTIAL | `core/security.py`, policy engine, URL preflight, private trace creation mode and error wrapping. | Historical offline checks and source inspection. Windows ACLs, vault, renderer and packaged protections unverified. | Test SSRF and redirects, file grants, redaction, IPC resource limits, crash handling, dependencies and S09–S10. | M1–M10. Provider-controlled fetch destinations and OS-specific permissions need separate evidence. |
+| [ ] M12 — Windows packaging, real-world acceptance and release | TODO | Existing `.github/workflows/ci.yml` covers Python and Docker. Local Tauri bundle config is a scaffold. | No verified production build, installer, clean install, upgrade, uninstall or complete scenario report. | Bundle runtime, add desktop CI, record S01–S12, validate installer/checksum and update release docs only for proven features. | M1–M11, Windows test environment, signing identity if signed distribution is required. Publication needs authority. |
+
+## Evidence for the current snapshot
+
+**Source boundaries.** Paths in the table omit `src/reactmcp/` for engine modules. At inspection, `desktop/`, `src/reactmcp/desktop/`, `tests/test_desktop_protocol.py` and `scripts/` were untracked. `pyproject.toml`, `uv.lock`, `agents/runtime.py` and `providers/models/base.py` had local edits. A checkout of the baseline cannot reproduce those files or changes. The experimental Python WebView dependency does not establish a production host. M2 retains Tauri 2 with WebView2 on Windows.
+
+**Focused offline run.** Before the final hardening commit, the invoker, runtime, MCP, task and chat test selection produced 88 passes and six failures. After fixture and expectation changes, the six previously failing cases passed with 72 deselected in the narrower rerun. Scoped Ruff lint passed. This does not establish a clean full suite, current type check or desktop acceptance. Recheck trust and retry fixtures against both trusted and untrusted servers.
+
+**Desktop diagnostics.** Offline locked Cargo resolution lacked serde 1.0.230 in the available index. No final result is recorded for the online attempt. Rust source still shows child ownership and shutdown ordering issues. The local Python entrypoint imports a missing workspace module. Fix these before treating a dispatcher test as evidence of working IPC.
+
+**Direct provider probes.** Prior Windows development-session observations using the configured profiles and public inputs. The local untracked `scripts/providers.py` and ignored `build/providers.json` are development evidence only. No credentials or response bodies belong in Git. These observations were not rerun for this documentation change.
+
+| Capability | Observed result | Evidence limit |
+|---|---|---|
+| OpenRouter auth, discovery and primary completion | HTTP 200 in 2,062 / 1,688 / 969 ms respectively. Five response characters, reported USD 0.00000204 for completion. | LIVE PASS for direct authentication and basic completion. Discovery advertises features, structured output still needs a schema test. |
+| DeepSeek streaming and tool request | HTTP 200 in 1,078 / 1,235 ms. Seven stream deltas and a generated `get_time` call. Reported USD 0.00000497 / 0.00003441. | LIVE PASS for direct streaming and tool-call generation. No MCP invocation or desktop proof from this probe. |
+| Perplexity decision | Saved probe shows HTTP 400 on chat completions. A separate session request to `/api/v1/decisions` returned HTTP 200 in about 998 ms, a hosted choice, probabilities, confidence about 0.733 and reported cost zero. | LIVE PASS for a direct choice only. The successful retry is session evidence, absent from the saved probe. Capture it through the adapter for S05. |
+| Exa | HTTP 200 in 1,516 ms with two source URLs. | LIVE PASS for direct search. Ranking quality and synthesis remain open. |
+| Firecrawl and Jina Reader | HTTP 200 in 1,953 / 5,781 ms with the MCP Tools title and 152,036 / 148,797 characters respectively. | LIVE PASS for direct content retrieval. Metadata completeness, quality and integration still require S03. |
+
+**Scenario tracking.** No S01–S12 scenario has a recorded end-to-end pass. Record each [scenario](PLAN.md#real-world-scenarios) with its owning milestone, evidence labels and redacted report reference as it runs. Current gaps and prerequisites are in the checklist. A direct probe must never promote a desktop or installed scenario.
+
+## Historical evidence — 2026-12-19
+
+Retained for provenance. Old M0 maps to current M1, old M1 to M2–M3 and M10/M12, old M2 to M3/M7, old M3 to M8 and old M4 to M9. The former future-feature roadmap is superseded. The following observations, defects, branch names and test counts apply only to their original checkpoints. The storage and task commit abbreviation has been corrected against Git history.
 
 ## 1. Repository audit (baseline)
 
@@ -77,23 +114,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
    `follow_redirects=False`; Firecrawl SDK redirect handling is not configurable.
 5. Live Jev calls are untested (mocked wire contract only), as documented.
 
-## 2. Milestone status
-
-| Milestone | Outcome | Status | Evidence / next |
-| --- | --- | --- | --- |
-| M0 | Stabilized and rebranded v2 foundation | **In progress** | This batch: ledger, CLI alias, atomic budget, retry safety, rebrand. Remaining: full quality-gate rerun, remaining hardening, desktop app. |
-| M1 | Installable desktop application (Tauri 2 + SolidJS) | Pending | Not started. No `desktop/` directory yet; Node 24 / Rust 1.78 toolchain present. |
-| M2 | Functional personalized assistant (chat, memory) | In progress | Durable chat/context/memory service verified (310 tests); desktop UI/IPC, streaming, attachments and end-to-end model run not started. |
-| M3 | Persistent autonomous/proactive tasks | In progress | Durable task engine core (claims, retries, approvals, recovery) verified; scheduler integration/UI not started. |
-| M4 | Consumer MCP integrations/catalog | In progress | Catalog + non-secret connection registry verified; live OAuth/connectors and app UI not started. |
-| M5 | Browser and native computer use | Pending | Not started; OAuth/credentials may block live connectors. |
-| M6 | ReActor Spaces (declarative widgets) | Pending | Not started. |
-| M7 | Voice and multimodal | Pending | Optional deps not validated. |
-| M8 | Skills and sandboxed generated tools | Pending | Wasmtime not validated. |
-| M9 | Secure companion/messaging access | Pending | Requires external accounts/OAuth. |
-| M10 | Performance optimization and release readiness | Pending | Baseline only. |
-
-## 3. Implementation batches
+## Historical implementation batches
 
 ### Batch A — M0 stabilization/rebrand (in progress)
 
@@ -143,7 +164,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   mypy strict and ruff pass.
 - Test evidence: **287 passed in 17.11s**; mypy strict clean (39 source files);
   ruff format/check clean.
-- Commit: `cbbc765` (`feat(personal): add durable task scheduling with safe
+- Commit: `bbc76c5` (`feat(personal): add durable task scheduling with safe
   recovery`; includes storage/memory and task-engine batches).
 
 ### Batch C — M3 persistent task engine (verified)
@@ -171,7 +192,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   Full suite, mypy strict and ruff pass.
 - Test evidence: **296 passed in 19.95s**; mypy strict clean (40 source files);
   ruff format/check clean.
-- Commit: `cbbc765` (same batch as the storage/memory foundation).
+- Commit: `bbc76c5` (same batch as the storage/memory foundation).
 
 ### Batch D — M4 integration catalog/registry (verified)
 
@@ -225,7 +246,7 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
 - Commit: `3103ed4` (`feat(personal): add durable chat sessions with bounded
   memory context`).
 
-## 4. External blockers / notes
+## Historical external blockers
 
 - `gh` PR/issue listing is broken by a bundled-git permission error; use
   `git ls-remote`/direct API alternatives if needed.
@@ -233,9 +254,4 @@ host, Python 3.12 venv, Node 24 / Rust 1.78 toolchain present.
   services are external prerequisites and are not claimed as working.
 - No installer, release artifact or deployment has been produced.
 
-## 5. Definition of done reminders
-
-- Existing ReActMCP functionality must remain operational.
-- No fake integrations, fabricated benchmarks or simulated production success.
-- Every milestone needs code + tests + docs + measurable acceptance evidence.
-- When context is compacted, continue from this ledger, not from a plan.
+Resume from the current checklist and the corresponding [plan](PLAN.md) section. Preserve working functionality and require code, tests, documentation and measured evidence for completion.
