@@ -367,6 +367,12 @@ class TaskStore(PersonalStore):
             if row["state"] != "running":
                 raise ValueError(f"task {task_id} is {row['state']}, cannot complete")
             new_state = "pending" if next_run_at is not None else "completed"
+            if row["cancel_requested"]:
+                new_state, next_run_at = "cancelled", None
+            elif row["pause_requested"] and next_run_at:
+                new_state = "paused"
+            if next_run_at:
+                conn.execute("UPDATE tasks SET attempt=0 WHERE id=?", (task_id,))
             conn.execute(
                 "UPDATE tasks SET state = ?, finished_at = ?, updated_at = ?, "
                 "last_result = ?, next_run_at = ? WHERE id = ?",
@@ -479,7 +485,7 @@ class TaskStore(PersonalStore):
             row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
             if row is None:
                 return False
-            if row["state"] in {"pending", "waiting_approval"}:
+            if row["state"] == "pending":
                 conn.execute(
                     "UPDATE tasks SET state = 'paused', updated_at = ?, next_run_at = ? "
                     "WHERE id = ?",
@@ -505,7 +511,8 @@ class TaskStore(PersonalStore):
             if row is None or row["state"] != "waiting_approval":
                 return False
             conn.execute(
-                "UPDATE tasks SET state = 'pending', next_run_at = ?, updated_at = ? WHERE id = ?",
+                "UPDATE tasks SET state = 'pending', next_run_at = max(next_run_at, ?), "
+                "updated_at = ? WHERE id = ?",
                 (iso_utc(current), iso_utc(current), task_id),
             )
             self._record_event(conn, task_id, "waiting_approval", "pending", "approved")
@@ -620,7 +627,7 @@ class TaskEngine:
 
     async def run_once(self, limit: int = 50) -> list[str]:
         now = self._now()
-        due = self._store.claim_due(now, limit=limit)
+        due = self._store.claim_due(now, limit=min(limit, self._max_concurrency))
         if not due:
             return []
         semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -656,8 +663,8 @@ class TaskEngine:
             if current["state"] != "running":
                 # Another actor cancelled/paused/completed it while we ran.
                 return
-            if token.is_cancelled():
-                self._store.cancel_task(task_id, "cancelled during run", now=self._now())
+            if token.is_cancelled() or current["cancel_requested"]:
+                self._store.complete_task(task_id, "cancelled", next_run_at=None, now=self._now())
                 return
             next_run = None
             if task["schedule"].get("kind") != "once":
@@ -674,9 +681,7 @@ class TaskEngine:
             raise
         except Exception as exc:
             if token.is_cancelled():
-                self._store.cancel_task(
-                    task_id, f"cancelled during run: {type(exc).__name__}", now=self._now()
-                )
+                self._store.complete_task(task_id, "cancelled", next_run_at=None, now=self._now())
                 return
             delay = (
                 min(300, 2 ** min(int(task["attempt"]), 8))

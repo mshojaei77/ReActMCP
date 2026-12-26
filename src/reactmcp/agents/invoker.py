@@ -112,6 +112,7 @@ class ToolInvoker:
         self._call_counts: dict[str, int] = {}
         self.tool_call_count = 0
         self.blocked_calls = 0
+        self.failed_tools: list[str] = []
 
     def _emit(
         self,
@@ -169,6 +170,7 @@ class ToolInvoker:
         except BudgetExceededError:
             raise
         except Exception as exc:
+            self.failed_tools.append(spec.id)
             self._emit(
                 EventKind.TOOL_RESULT,
                 status=EventStatus.ERROR,
@@ -199,7 +201,7 @@ class ToolInvoker:
         self._validate_arguments(spec, arguments)
 
         read_only = self._policy.is_read_only(
-            spec.id, spec.name, annotation_read_only=spec.annotations.read_only
+            spec.id, spec.name, annotation_read_only=server.trusted and spec.annotations.read_only
         )
         estimated_cost = resolve_tool_cost(self._config, spec)
         authorization = self._policy.authorize(
@@ -367,7 +369,16 @@ class ToolInvoker:
                 result = await self._manager.call_tool(spec, arguments)
                 return result.text
             except (MCPToolError, MCPConnectionError, MCPProtocolError) as exc:
-                if self._decisions is not None and recovery_retries < 1:
+                if (
+                    self._decisions is not None
+                    and recovery_retries < 1
+                    and exc.retryable
+                    and (
+                        read_only
+                        or (server.trusted and spec.annotations.idempotent)
+                        or self._config.execution.retry_mutating_tools
+                    )
+                ):
                     try:
                         recovery = await self._decisions.decide_recovery(
                             tool_id=spec.id,
@@ -386,6 +397,7 @@ class ToolInvoker:
                         and not recovery.denied
                         and recovery.value == "retry"
                     ):
+                        self._cost_guard.charge_tool(spec.id, estimated_cost)
                         recovery_retries += 1
                         await asyncio.sleep(0.05)
                         continue

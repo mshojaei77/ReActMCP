@@ -180,7 +180,7 @@ class AgentRuntime:
                 pass
 
         from reactmcp.agents.adapters import build_langchain_tools
-        from reactmcp.agents.invoker import ToolInvoker
+        from reactmcp.agents.invoker import ToolInvoker, resolve_tool_cost
         from reactmcp.providers.models.base import build_chat_model, build_model_fallback_middleware
         from reactmcp.providers.models.callbacks import CostTrackingCallback
 
@@ -245,6 +245,9 @@ class AgentRuntime:
                 config.enabled_servers,
                 tracer=tracer,
                 retry_mutating_tools=config.execution.retry_mutating_tools,
+                reserve_retry=lambda spec: cost_guard.charge_tool(
+                    spec.id, resolve_tool_cost(config, spec)
+                ),
             )
             discovered, failures = await manager.discover_all()
             server_failures = [failure.model_dump() for failure in failures]
@@ -435,6 +438,14 @@ class AgentRuntime:
             else:
                 messages = state.get("messages", []) if isinstance(state, Mapping) else []
                 answer = _extract_answer(messages)
+                if invoker.failed_tools:
+                    needs_review = True
+                    answer = (
+                        "**Incomplete** - tool failure in "
+                        + ", ".join(dict.fromkeys(invoker.failed_tools))
+                        + ". Verify any affected claims.\n\n"
+                        + answer
+                    )
 
             tools_used = invoker.tool_call_count if invoker is not None else 0
             blocked_calls = invoker.blocked_calls if invoker is not None else 0

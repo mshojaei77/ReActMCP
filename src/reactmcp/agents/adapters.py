@@ -31,7 +31,7 @@ def build_langchain_tools(specs: Iterable[ToolSpec], invoker: ToolInvoker) -> li
                 raise
             except ReActMCPError as exc:
                 message, _ = sanitize_text(redact_text(str(exc)), max_chars=1500)
-                raise ToolException(f"{_spec.id}: {message}") from exc
+                raise ToolException(invoker.render_output(_spec, message)) from exc
             return invoker.render_output(_spec, text)
 
         schema = spec.input_schema or {"type": "object", "properties": {}}

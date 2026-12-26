@@ -285,6 +285,7 @@ class TestManagerRetriesAndLifecycle:
                         "transport": "stdio",
                         "command": sys.executable,
                         "args": ["-c", "pass"],
+                        "trusted": True,
                         "max_retries": 2,
                     }
                 }
@@ -336,6 +337,7 @@ class TestManagerRetriesAndLifecycle:
                         "transport": "stdio",
                         "command": sys.executable,
                         "args": ["-c", "pass"],
+                        "trusted": True,
                         "max_retries": 2,
                     }
                 }
@@ -377,6 +379,7 @@ class TestManagerRetriesAndLifecycle:
                         "transport": "stdio",
                         "command": sys.executable,
                         "args": ["-c", "pass"],
+                        "trusted": True,
                         "max_retries": 2,
                     }
                 }
@@ -421,6 +424,7 @@ class TestManagerRetriesAndLifecycle:
                         "transport": "stdio",
                         "command": sys.executable,
                         "args": ["-c", "pass"],
+                        "trusted": True,
                         "max_retries": 1,
                     }
                 }
@@ -492,9 +496,9 @@ class TestManagerRetriesAndLifecycle:
         assert second.closed is True
         assert manager.connected_servers == []
         closed_events = [event for event in sink.events if event.kind is EventKind.MCP_CLOSED]
-        assert [event.data["server"] for event in closed_events] == ["a", "b"]
-        assert closed_events[0].status is EventStatus.ERROR
-        assert closed_events[1].status is EventStatus.OK
+        assert [event.data["server"] for event in closed_events] == ["b", "a"]
+        assert closed_events[1].status is EventStatus.ERROR
+        assert closed_events[0].status is EventStatus.OK
 
 
 # ---------------------------------------------------------------------------

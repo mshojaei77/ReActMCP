@@ -33,8 +33,14 @@ class JsonlTraceSink:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        self._file = path.open("a", encoding="utf-8", newline="\n")
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._file = open(  # noqa: SIM115 - owned until sink.close()
+            path,
+            "a",
+            encoding="utf-8",
+            newline="\n",
+            opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600),
+        )
         self._lock = threading.Lock()
 
     def write(self, event: TraceEvent) -> None:

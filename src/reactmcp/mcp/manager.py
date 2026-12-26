@@ -309,7 +309,9 @@ class MCPManager:
         *,
         tracer: Tracer | None = None,
         retry_mutating_tools: bool = False,
+        reserve_retry: Any = None,
     ) -> None:
+        self._reserve_retry = reserve_retry
         self._configs = dict(servers)
         self._tracer = tracer
         self._retry_mutating_tools = retry_mutating_tools
@@ -428,8 +430,8 @@ class MCPManager:
         # after the server executed a non-idempotent tool. Read-only and
         # idempotent tools are safe to retry; mutating tools require opt-in.
         retry_safe = (
-            spec.annotations.idempotent or spec.annotations.read_only or self._retry_mutating_tools
-        )
+            config.trusted and (spec.annotations.idempotent or spec.annotations.read_only)
+        ) or self._retry_mutating_tools
         attempts = (config.max_retries + 1) if retry_safe else 1
         last_error: MCPConnectionError | None = None
         for attempt in range(attempts):
@@ -439,13 +441,15 @@ class MCPManager:
                 last_error = exc
                 if attempt + 1 < attempts:
                     await asyncio.sleep(0.1 * (2**attempt))
+                    if self._reserve_retry:
+                        self._reserve_retry(spec)
                     continue
                 raise
         assert last_error is not None  # pragma: no cover - loop always returns or raises
         raise last_error
 
     async def aclose(self) -> None:
-        for name in sorted(self._connections):
+        for name in reversed(self._connections):
             connection = self._connections[name]
             try:
                 await connection.aclose()

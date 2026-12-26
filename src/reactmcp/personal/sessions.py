@@ -68,7 +68,7 @@ def render_context(
 
     marker = "\n… [earlier context truncated]"
     keep = max(0, max_chars - len(marker))
-    return text[:keep] + marker, True
+    return marker + "\n" + text[-(keep - 1) :], True
 
 
 class ChatService:

@@ -222,7 +222,7 @@ async def scrape_url(url: str, formats: list[str] | None = None) -> str:
 @mcp.tool(
     name="crawl_website",
     description="Start an asynchronous crawl job for a website and return its job ID.",
-    annotations=READ_ANNOTATIONS,
+    annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=False, openWorldHint=True),
 )
 async def crawl_website(
     url: str,

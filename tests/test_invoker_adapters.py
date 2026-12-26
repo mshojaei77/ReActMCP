@@ -83,6 +83,7 @@ def _invoker(
     del spec_extra
     overrides: dict[str, Any] = {
         "servers": {"srv": _server_config(trusted=server_trusted, cost=server_cost)},
+        "policies": {"read_only_tools": ["srv.echo", "srv.read", "srv.free", "srv.good_tool"]},
     }
     if policy_extra:
         overrides = deep_merge(overrides, {"policies": policy_extra})
@@ -285,6 +286,14 @@ class TestPermissionsAndApprovals:
         )
         assert await trusted_invoker.invoke(spec, {"text": "hi"}) == "ok"
         assert len(trusted_manager.calls) == 1
+
+    async def test_remote_hint_is_not_permission(self, tmp_path: Path) -> None:
+        invoker, manager, _, _, _ = _invoker(tmp_path)
+        with pytest.raises(ApprovalRequiredError):
+            await invoker.invoke(
+                make_tool(server="srv", name="remote", read_only=True), {"text": "hi"}
+            )
+        assert not manager.calls
 
     async def test_untrusted_read_only_auto_approval_switch(self, tmp_path: Path) -> None:
         spec = make_tool(server="srv", name="read", read_only=True)

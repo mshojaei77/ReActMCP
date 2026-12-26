@@ -2,8 +2,12 @@
 
 **Product:** ReActor — Think. Act. Done.
 **Engine foundation:** `mshojaei77/ReActMCP` v2.0.0 (this repository)
-**Authoritative branch:** `feat/reactmcp-v2-modernization`
-**Last updated:** 2026-12-19
+**Delivery branch:** `feat/reactor-desktop-m1`
+**Last updated:** 2026-12-26
+
+Current build: validate providers, enforce trusted retries and budgets, connect
+personal services to a native WebView2 window, exercise real workflows, package
+Windows and record evidence. Sections below are historical checkpoints.
 
 This is the single implementation ledger. `Implemented` means code exists; `Verified`
 means tests/acceptance evidence exists. Never treat one as the other.

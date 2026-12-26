@@ -140,6 +140,7 @@ def _config(
         base["default_model"] = next(iter(models))
     overrides: dict[str, Any] = {
         "servers": servers if servers is not None else {},
+        "policies": {"read_only_tools": ["srv.echo"]},
         "observability": {
             "enabled": True,
             "trace_dir": str(tmp_path / "traces"),
@@ -153,7 +154,7 @@ def _config(
     if agent is not None:
         overrides["agent"] = agent
     if policies is not None:
-        overrides["policies"] = policies
+        overrides["policies"] = {"read_only_tools": ["srv.echo"], **policies}
     path = write_config(tmp_path, overrides, base=base)
     return load_config(path, env={}, load_env_file=False)
 
@@ -190,6 +191,7 @@ def _install_fakes(
         *,
         tracer: Any = None,
         retry_mutating_tools: bool = False,
+        reserve_retry: Any = None,
     ) -> FakeMCPManager:
         del tracer, retry_mutating_tools
         if manager_args is not None:
@@ -749,8 +751,12 @@ class TestRuntimeToolsAndFailures:
 
         result = await AgentRuntime(config).run("Use the echo tool")
 
-        assert result.status == "ok"
-        assert result.answer == GOOD_ANSWER
+        assert result.status == "needs_review"
+        assert result.needs_review
+        assert result.answer == (
+            "**Incomplete** - tool failure in srv.echo. "
+            "Verify any affected claims.\n\n" + GOOD_ANSWER
+        )
         assert result.tools_used == 1
         assert len(manager.calls) == 1
         tool_messages = [
