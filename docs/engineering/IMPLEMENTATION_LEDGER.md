@@ -1,6 +1,6 @@
 # ReActor implementation ledger
 
-**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · packaging checkpoint `6a48344`; first M2/M3 chat UI slice is in the current worktree.
+**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · M2/M3 chat UI revision `218e591`, following packaging checkpoint `6a48344`.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
@@ -21,6 +21,7 @@ Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for sco
 
 ### Latest M2/M3 UI slice
 
+- Revision: `218e591` (`feat: add native desktop conversation view`).
 - Replaced the Tauri starter greeting with a Solid chat workspace: recent saved conversations, message history, new conversation, provider/backend readiness, real `rpc` calls for chat send/cancel, runtime activity events, retained prompts on failure, and responsive keyboard-accessible history navigation.
 - Added strict frontend protocol/provider checks and Node tests. The UI does not claim streaming; the Python backend still advertises `streaming_supported: false`.
 - Current local evidence: desktop unit tests **4 passed**, TypeScript typecheck passed, Vite production build passed, existing desktop protocol backend tests **8 passed**, GitHub workflow YAML parsed, and `git diff --check` passed.
