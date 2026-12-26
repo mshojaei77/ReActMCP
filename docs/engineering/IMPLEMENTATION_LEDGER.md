@@ -1,6 +1,6 @@
 # ReActor implementation ledger
 
-**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · WIP checkpoint `869c06e` · parent hardening checkpoint `1217b42`.
+**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · WIP checkpoint `9b9bd3b` · hardening ancestor `1217b42`.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
@@ -10,35 +10,35 @@ Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for sco
 
 | Check | Status | Evidence |
 |---|---|---|
-| Read `BUILD_BRIEF.md`, `PLAN.md`, `AGENTS.md` and this ledger in full | DONE | Order and files used are recorded in the current goal session. The brief takes precedence over PLAN. |
-| Preserve and checkpoint unfinished desktop and streaming work | DONE | Initial status was on `feat/reactor-desktop-m1`, HEAD `4813c0f`, with existing desktop/streaming edits. `869c06e` records them explicitly as WIP. No reset, clean or push occurred. |
-| Scan ignored credentials, current WIP and all local Git history | DONE | `.env` matches `.gitignore:16`, is not tracked, and `git log --all -- .env` is empty. Gitleaks 8.30.1 with `--log-opts=--all --redact=100` reported three `generic-api-key` matches in test fixtures at `2be2d4fe881bf7ed95e366703b2d7041d6f6bbc1`. The fixtures were inspected with values redacted and none matched any current `.env` value or known provider-key format. The staged WIP scan reported zero findings. No credential values were printed. |
-| Record Windows build toolchain | DONE | Windows 11 Pro x64 `10.0.26300`; uv `0.5.31`; system Python `3.11.0`; project venv Python `3.12.13`; Node `24.18.0`; pnpm `11.20.0`; Rust/Cargo `1.100.1`; stable `x86_64-pc-windows-msvc`; VS 2022 Build Tools `14.44.35207`; WebView2 runtime `159.0.4402.78`. Added the Rust `rustfmt` component in the user toolchain after the first gate attempt found it absent. |
-| Exclude the Python WebView alternative from release inputs | DONE | The only alternative found was unused `pywebview` in the optional desktop extra. No source imports or Python/WebView2 host were found. Removed it with `uv remove --optional desktop pywebview --no-sync`; `uv sync --all-extras --locked` then removed `pywebview`, `bottle`, `clr-loader`, `proxy-tools` and `pythonnet`. Tauri remains the fixed host. |
-| Check `.env` names against application configuration | DONE | All 11 requested fields are populated, but several are not mapped by the runtime. Exa and Firecrawl server names match. Jina has no tool. Primary `AI_PROVIDER=compatible` and `AI_*` fields have no profile adapter; the runtime expects YAML/provider-specific variables. `DECISION_PROVIDER=openrouter` is not accepted by `DecisionsConfig`; `DECISION_*` has no OpenRouter Decisions adapter. No values were printed. |
-| Add Section 4 standing rules to `AGENTS.md` | DONE | Rules now cover shipping-only real controls, test integrity, official API docs, configured model IDs, local authority, unsafe retries, no silent hosted fallback, compatibility and ledger updates. |
-| Record full quality-gate baseline | DONE | Full-code results are in the table below. Baseline failures remain actionable and were not hidden. |
+| Read `AGENTS.md`, the brief, `PLAN.md` and this ledger | DONE | Read in the requested precedence order. The brief governs where it differs from PLAN. |
+| Preserve and checkpoint unfinished desktop and streaming work | DONE | The initial checkout was `feat/reactor-desktop-m1`, with `1217b42` in its ancestry and 23 unstaged desktop/streaming files. Committed them as `9b9bd3b` (`wip: checkpoint desktop startup and streaming work`). No reset, clean or push occurred. |
+| Scan ignored credentials, current WIP and Git history | DONE | `.env` matches `.gitignore:16`, is not tracked, and has no exact-path history entry. A local no-value-output pattern scan found zero current WIP matches. Reachable-history matches were confined to an old test fixture/assertion and an Exa documentation example; no confirmed credential was identified. Gitleaks was not installed in this session, so this is not a substitute for a fresh Gitleaks release scan. During baseline pytest, an assertion diff printed the value resolved from `AI_API_KEY`; it was not copied to files or repeated here. **User action: rotate `AI_API_KEY` before live testing.** |
+| Record Windows build toolchain | DONE | Windows x64; uv `0.5.31`; system Python `3.11.0`; project Python `3.12.13`; Node `24.18.0`; pnpm `11.20.0`; Rust/Cargo `1.100.1`; rustfmt `1.11.0-stable`; stable `x86_64-pc-windows-msvc`; VS 2022 Build Tools `17.14.0`, MSVC `14.44.35207`; WebView2 runtime `159.0.4402.78`. |
+| Exclude the Python WebView alternative from release inputs | DONE | The earlier checkpoint removed the unused `pywebview` extra and lock entries. Current searches found no PyWebView source import or dependency reference. Tauri remains the only desktop host. |
+| Check `.env` names against application configuration | DONE | The prior inventory records provider mapping gaps: the AI profile resolver exists in current source; Jina and OpenRouter Decisions still need integrated paths. Values were not inspected in this session. Recheck names/presence only before live validation. |
+| Add Section 4 standing rules to `AGENTS.md` | DONE | Updated this session with the requested secret-handling, no-stub, test-integrity, official-documentation, configured-model, local-authority, retry, fallback, compatibility, and ledger rules. |
+| Record full quality-gate baseline | DONE | Full-code results are recorded below. Initial Python test failures were actionable and preserved. |
 
 ### Baseline quality gates
 
-Results apply to the WIP checkpoint before removal of the unused `pywebview` extra. The post-removal all-extras lock sync succeeded. Frontend build evidence proves compilation of the starter page only.
+Results were first run against WIP checkpoint `9b9bd3b`, before test isolation from the ignored developer `.env`. After the isolated test changes, the full offline suite passed; this does not verify a desktop workflow.
 
 | Gate | Baseline result | Cause / scope |
 |---|---|---|
-| `uv run --all-extras ruff format --check .` | FAIL | 8 files would be reformatted, including WIP scripts, backend, protocol and tests. Existing fenced code in `docs/assistant-sessions.md` is also covered. |
-| `uv run --all-extras ruff check .` | FAIL | 32 diagnostics, 15 marked auto-fixable. Output spans new provider script and desktop code/tests. Do not apply a blanket fix without review. |
-| `uv run --all-extras mypy` | FAIL | One error at `src/reactmcp/desktop/backend.py:97`: `Path` receives `str | None`. |
-| `uv run --all-extras pytest -m "not network" -q` | FAIL | 317 passed, 2 failed. Firecrawl test expects every tool to be read-only; the sidecar subprocess exits before replying because `reactmcp.desktop.entrypoint` imports missing `reactmcp.desktop.workspace`. |
-| `pnpm --dir desktop build` | PASS | Vite `8.4.4` built the current starter greeting screen. No consumer feature or UI-to-backend integration was exercised. |
-| `cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check` | FAIL | Initially blocked because `rustfmt` was absent. After user-scope component installation, Rust formatting changes remain. |
-| `cargo check --manifest-path desktop/src-tauri/Cargo.toml` | FAIL | Tauri build rejects `opener:default` because the Rust host lacks that plugin permission. Compiler has not validated application source past this build-script error. |
-| `cargo test --manifest-path desktop/src-tauri/Cargo.toml` | FAIL | Same `opener:default` Tauri build-script failure prevents Rust tests. |
+| `uv run --all-extras ruff format --check .` | PASS | 93 files already formatted. |
+| `uv run --all-extras ruff check .` | PASS | No diagnostics. |
+| `uv run --all-extras mypy` | PASS | 50 source files, no issues. |
+| `uv run --all-extras pytest -m "not network"` | PASS after test isolation | Initial checkpoint: 322 passed, 3 failed because previously loaded `AI_PROVIDER` from the ignored developer `.env` overrode explicit test profiles. The assertion output also exposed the resolved key; rotate `AI_API_KEY`. Tests now set an empty `AI_PROVIDER` for profile-isolation cases. Focused tests: 5 passed; full offline suite: 325 passed in 34.66 s (`--tb=no`). |
+| `pnpm --dir desktop build` | PASS | Vite built the current starter page only; no consumer feature or UI-to-backend integration was exercised. |
+| `cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check` | PASS | No formatting changes. |
+| `cargo check --manifest-path desktop/src-tauri/Cargo.toml` | PASS | Debug host compile succeeded on this developer Windows machine. |
+| `cargo test --manifest-path desktop/src-tauri/Cargo.toml` | PASS | 2 Rust unit tests passed; no native UI or installed workflow was exercised. |
 
 ### Decision log
 
 | Decision | Rationale and consequence |
 |---|---|
-| Retain Tauri 2/Rust/SolidJS as the only release host | Fixed by BUILD_BRIEF §5. No Python WebView host exists. Remove the unused Python WebView dependency from all-extras/release inputs. `uv sync --all-extras --locked` passed after removal. |
+| Retain Tauri 2/Rust/SolidJS as the only release host | Fixed by the brief. No Python WebView host or dependency remains. |
 | Preserve the v1 JSON-lines IPC and implement the negotiated v2 contract from PLAN M3 | Existing test consumers use v1. A breaking reinterpretation would violate compatibility. |
 | Preserve the two prior commits and checkpoint the WIP | Branch history remains intact. `869c06e` is not a functional or release claim. |
 | Do not push while working locally | BUILD_BRIEF §11 requires user approval before the first feature-branch push. CI on the remote Windows runner remains unavailable until that approval. |

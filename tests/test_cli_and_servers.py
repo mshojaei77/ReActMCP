@@ -923,6 +923,8 @@ class TestCliDoctor:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         config_path = _doctor_config(tmp_path)
+        # Ignore the developer's repository .env for this explicit-profile test.
+        monkeypatch.setenv("AI_PROVIDER", "")
         monkeypatch.setenv("TEST_API_KEY", "test-key-value")
         monkeypatch.delenv("CLI_MISSING_KEY", raising=False)
         monkeypatch.delenv("DISABLED_SERVER_KEY", raising=False)
@@ -953,6 +955,7 @@ class TestCliDoctor:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
         config_path = _doctor_config(tmp_path)
+        monkeypatch.setenv("AI_PROVIDER", "")
         monkeypatch.setenv("TEST_API_KEY", "test-key-value")
         monkeypatch.setenv("CLI_MISSING_KEY", "present")
         monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)

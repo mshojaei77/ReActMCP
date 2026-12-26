@@ -289,6 +289,8 @@ def test_provider_presets_and_local_placeholder(tmp_path: Path) -> None:
 def test_load_config_dotenv_does_not_override_existing_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # Keep a previously loaded repository .env from selecting another profile.
+    monkeypatch.setenv("AI_PROVIDER", "")
     dotenv = tmp_path / ".env"
     dotenv.write_text("OPENAI_API_KEY=from-dotenv-file\nEXTRA_FLAG=dotenv\n", encoding="utf-8")
     monkeypatch.setenv("OPENAI_API_KEY", "from-process")

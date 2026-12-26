@@ -126,6 +126,7 @@ def test_regression_dotenv_does_not_override_process_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Bug: load_dotenv() defaulted to override=True and replaced real env vars."""
+    monkeypatch.setenv("AI_PROVIDER", "")
     dotenv = tmp_path / ".env"
     dotenv.write_text(
         "OPENAI_API_KEY=from-dotenv\nREACTMCP_REGRESSION_DOTENV_ONLY=from-dotenv\n",
