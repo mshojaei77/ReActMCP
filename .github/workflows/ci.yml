@@ -87,6 +87,12 @@ jobs:
       - name: Install locked desktop dependencies
         run: pnpm --dir desktop install --frozen-lockfile
 
+      - name: Test desktop protocol helpers
+        run: pnpm --dir desktop test
+
+      - name: Type-check desktop UI
+        run: pnpm --dir desktop typecheck
+
       - name: Check Rust formatting
         run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
 

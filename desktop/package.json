@@ -7,6 +7,8 @@
     "start": "vite",
     "dev": "vite",
     "build": "vite build",
+    "typecheck": "tsc --noEmit --project tsconfig.json",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_desktop_backend.ps1",
     "serve": "vite preview",
     "tauri:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_tauri_windows.ps1",
