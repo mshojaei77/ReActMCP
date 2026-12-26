@@ -53,12 +53,14 @@ dev = [
   "types-PyYAML>=6.0.12",
 ]
 desktop = [
-    "keyring>=25",
-    "markdown-it-py>=3",
-    "pillow>=11",
-    "pygments>=2",
-    "pypdf>=6",
+  "keyring>=25",
+  "markdown-it-py>=3",
+  "pillow>=11",
+  "pygments>=2",
+  "pypdf>=6",
+  "tzdata>=2025.2,<2027",
 ]
+desktop-build = ["pyinstaller>=6.16,<7"]
 
 [project.scripts]
 reactmcp = "reactmcp.cli:main"

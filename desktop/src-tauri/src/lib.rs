@@ -30,7 +30,22 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let spec = sidecar::SpawnSpec::dev();
+                let spec = match sidecar::SpawnSpec::for_app(&handle) {
+                    Ok(spec) => spec,
+                    Err(error) => {
+                        let _ = handle.emit(
+                            sidecar::EVENT_CHANNEL,
+                            serde_json::json!({
+                                "type": "event",
+                                "event": "system.error",
+                                "payload": {
+                                    "message": format!("backend resources unavailable: {error}")
+                                }
+                            }),
+                        );
+                        return;
+                    }
+                };
                 let mut last_error = None;
                 for attempt in 0..3u64 {
                     match RpcClient::spawn(spec.clone(), handle.clone()).await {

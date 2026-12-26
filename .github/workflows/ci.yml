@@ -48,3 +48,82 @@ jobs:
 
       - name: Build image
         run: docker build -t reactmcp-exa:ci .
+
+  desktop-windows:
+    name: Windows x64 desktop package and installed backend smoke
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.20.0
+          run_install: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          cache-dependency-glob: uv.lock
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install locked Python dependencies
+        run: uv sync --locked --python 3.12 --all-extras
+
+      - name: Run offline Python checks
+        run: uv run --locked --all-extras pytest -m "not network"
+
+      - name: Install locked desktop dependencies
+        run: pnpm --dir desktop install --frozen-lockfile
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check
+
+      - name: Test Rust host
+        run: cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml
+
+      - name: Build installer
+        run: pnpm --dir desktop tauri:build:windows
+
+      - name: Package portable ZIP, installer, checksums and manifest
+        shell: pwsh
+        run: ./scripts/package_windows_artifacts.ps1 -OutputDirectory "$env:RUNNER_TEMP\reactor-release" -RequireCleanCheckout
+
+      - name: Install and smoke-test packaged backend
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "$env:RUNNER_TEMP\reactor-release" -Filter "*_x64-setup.exe" -File |
+            Select-Object -First 1
+          if (-not $installer) {
+            throw "The Windows x64 NSIS installer was not produced."
+          }
+          ./scripts/smoke_nsis_installer.ps1 -InstallerPath $installer.FullName
+
+      - name: Extract and smoke-test portable ZIP
+        shell: pwsh
+        run: |
+          $archive = Get-ChildItem "$env:RUNNER_TEMP\reactor-release" -Filter "*_x64-portable.zip" -File |
+            Select-Object -First 1
+          if (-not $archive) {
+            throw "The Windows x64 portable ZIP was not produced."
+          }
+          ./scripts/smoke_portable_zip.ps1 -ZipPath $archive.FullName
+
+      - name: Upload Windows x64 build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: reactor-windows-x64-${{ github.sha }}
+          path: ${{ runner.temp }}/reactor-release
+          if-no-files-found: error
+          retention-days: 14

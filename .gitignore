@@ -2,6 +2,9 @@
 __pycache__/
 *.py[oc]
 build/
+desktop/src-tauri/resources/reactor-backend/
+desktop/src-tauri/resources/.reactor-backend-staging-*/
+desktop/src-tauri/resources/.reactor-backend-backup-*/
 dist/
 wheels/
 *.egg-info/

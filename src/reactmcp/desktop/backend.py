@@ -116,6 +116,7 @@ class Backend:
                 "task_engine": self.task_engine_active,
                 "chat_service": True,
                 "agent_extra_installed": _agent_extra_installed(),
+                "bundled_runtime": bool(getattr(sys, "frozen", False)),
             },
             "active_executions": len(self._executions),
             "streaming_supported": self.streaming,

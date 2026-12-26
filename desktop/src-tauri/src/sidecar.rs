@@ -14,7 +14,7 @@ use std::{
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
@@ -104,9 +104,73 @@ pub struct SpawnSpec {
     pub args: Vec<String>,
     pub cwd: PathBuf,
     pub env: Vec<(String, String)>,
+    pub clear_env: bool,
 }
 
 impl SpawnSpec {
+    pub fn bundled(resource_dir: PathBuf, data_dir: PathBuf) -> Result<Self, String> {
+        let cwd = resource_dir.join("resources").join("reactor-backend");
+        let program = cwd.join("reactor-backend.exe");
+        if !program.is_file() {
+            return Err("bundled Python backend is missing".into());
+        }
+        let system_root = std::env::var("SYSTEMROOT")
+            .map(PathBuf::from)
+            .map_err(|_| "Windows system directory is unavailable".to_string())?;
+        let system_root_string = system_root.to_string_lossy().to_string();
+        let system_path = std::env::join_paths([system_root.join("System32"), system_root.clone()])
+            .map_err(|_| "Windows system PATH could not be constructed".to_string())?;
+        let process_path = std::env::var_os("PATH").unwrap_or(system_path);
+        let env = vec![
+            (
+                "REACTOR_DATA_DIR".to_string(),
+                data_dir.to_string_lossy().to_string(),
+            ),
+            (
+                "REACTOR_CONFIG".to_string(),
+                data_dir.join("reactor.yaml").to_string_lossy().to_string(),
+            ),
+            ("PYTHONUTF8".to_string(), "1".to_string()),
+            ("PYTHONNOUSERSITE".to_string(), "1".to_string()),
+            ("SYSTEMROOT".to_string(), system_root_string.clone()),
+            ("WINDIR".to_string(), system_root_string),
+            (
+                "PATH".to_string(),
+                process_path.to_string_lossy().to_string(),
+            ),
+            (
+                "TEMP".to_string(),
+                std::env::temp_dir().to_string_lossy().to_string(),
+            ),
+            (
+                "TMP".to_string(),
+                std::env::temp_dir().to_string_lossy().to_string(),
+            ),
+        ];
+        Ok(Self {
+            program: program.to_string_lossy().to_string(),
+            args: Vec::new(),
+            cwd,
+            env,
+            clear_env: true,
+        })
+    }
+
+    pub fn for_app(app: &AppHandle) -> Result<Self, String> {
+        if cfg!(debug_assertions) {
+            return Ok(Self::dev());
+        }
+        let resource_dir = app
+            .path()
+            .resource_dir()
+            .map_err(|error| format!("resolve packaged resources: {error}"))?;
+        let data_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|error| format!("resolve per-user data directory: {error}"))?;
+        Self::bundled(resource_dir, data_dir)
+    }
+
     pub fn dev() -> Self {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let root = manifest.join("../..").canonicalize().unwrap_or(manifest);
@@ -138,6 +202,7 @@ impl SpawnSpec {
             args: vec!["-m".into(), "reactmcp.desktop.entrypoint".into()],
             cwd: root,
             env,
+            clear_env: false,
         }
     }
 }
@@ -321,6 +386,9 @@ async fn spawn_process(
     job: &ChildJob,
 ) -> Result<(Child, ChildStdout, ChildStderr), String> {
     let mut command = Command::new(&spec.program);
+    if spec.clear_env {
+        command.env_clear();
+    }
     command
         .args(&spec.args)
         .current_dir(&spec.cwd)
@@ -551,5 +619,73 @@ mod tests {
             }
         };
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod spawn_spec_tests {
+    use super::SpawnSpec;
+
+    #[cfg(windows)]
+    #[test]
+    fn bundled_backend_uses_resource_and_user_data_paths() {
+        let root =
+            std::env::temp_dir().join(format!("ReActor Tests_日本語-{}", uuid::Uuid::new_v4()));
+        let resource_dir = root.join("installed resources");
+        let backend_dir = resource_dir.join("resources").join("reactor-backend");
+        let data_dir = root.join("user data with spaces_用户");
+        std::fs::create_dir_all(&backend_dir).expect("create fake resource directory");
+        std::fs::write(backend_dir.join("reactor-backend.exe"), b"test executable")
+            .expect("create fake executable");
+
+        let spec =
+            SpawnSpec::bundled(resource_dir, data_dir.clone()).expect("resolve bundled backend");
+
+        assert_eq!(
+            spec.program,
+            backend_dir
+                .join("reactor-backend.exe")
+                .to_string_lossy()
+                .to_string()
+        );
+        assert_eq!(spec.cwd, backend_dir);
+        assert!(spec.env.contains(&(
+            "REACTOR_DATA_DIR".to_string(),
+            data_dir.to_string_lossy().to_string()
+        )));
+        assert!(spec.env.contains(&(
+            "REACTOR_CONFIG".to_string(),
+            data_dir.join("reactor.yaml").to_string_lossy().to_string()
+        )));
+        assert!(spec
+            .env
+            .contains(&("PYTHONUTF8".to_string(), "1".to_string())));
+        assert!(spec.clear_env);
+        assert!(spec.env.iter().any(|(key, _)| key == "SYSTEMROOT"));
+        if let Some(inherited_path) = std::env::var_os("PATH") {
+            let expected_path = inherited_path.to_string_lossy().into_owned();
+            assert!(spec
+                .env
+                .iter()
+                .any(|(key, value)| { key == "PATH" && value == &expected_path }));
+        }
+        assert!(spec
+            .env
+            .iter()
+            .all(|(key, _)| !matches!(key.as_str(), "AI_API_KEY" | "OPENROUTER_API_KEY")));
+        std::fs::remove_dir_all(root).expect("remove fake resource directory");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bundled_backend_refuses_to_start_without_its_executable() {
+        let root =
+            std::env::temp_dir().join(format!("ReActor Tests_日本語-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("resources").join("reactor-backend"))
+            .expect("create fake resource directory");
+
+        assert!(SpawnSpec::bundled(root.clone(), root.join("data")).is_err());
+
+        std::fs::remove_dir_all(root).expect("remove fake resource directory");
     }
 }

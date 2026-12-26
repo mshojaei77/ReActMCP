@@ -70,6 +70,7 @@ async def test_hello_health_and_settings(tmp_path: Path) -> None:
         assert health["ok"] is True
         assert health["streaming_supported"] is False
         assert health["runtime"]["task_engine"] is False
+        assert health["runtime"]["bundled_runtime"] is False
 
         settings = await call(dispatcher, "settings.get", {})
         assert settings["history_limit"] == 8

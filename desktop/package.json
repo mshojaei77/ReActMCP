@@ -7,7 +7,9 @@
     "start": "vite",
     "dev": "vite",
     "build": "vite build",
+    "build:backend": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_desktop_backend.ps1",
     "serve": "vite preview",
+    "tauri:build:windows": "powershell -NoProfile -ExecutionPolicy Bypass -File ../scripts/build_tauri_windows.ps1",
     "tauri": "tauri"
   },
   "license": "MIT",
