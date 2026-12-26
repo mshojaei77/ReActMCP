@@ -38,7 +38,8 @@ for the deterministic provider. Remote providers never receive `metadata`.
 The runtime never adopts an escalated, denied or skipped decision as an action:
 model routing falls back to the configured default; tool selection only adds a
 hint; risk decisions add approval requirements; evaluation sets `needs_review`;
-recovery retries only on an explicit, non-escalated `retry`.
+recovery can propose one bounded retry. Mutating retries require fresh user
+approval and a per-attempt budget reservation.
 
 ## Providers
 

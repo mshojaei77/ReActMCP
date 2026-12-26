@@ -15,7 +15,10 @@ from typing import Any
 import pytest
 from mcp.types import CallToolResult, TextContent
 
+from reactmcp.core.budget import CostGuard
 from reactmcp.core.errors import (
+    BudgetExceededError,
+    ConfigurationError,
     MCPConnectionError,
     MCPDiscoveryError,
     MCPProtocolError,
@@ -23,6 +26,7 @@ from reactmcp.core.errors import (
 )
 from reactmcp.core.events import EventKind, EventStatus
 from reactmcp.mcp.manager import MCPManager, MCPServerConnection
+from reactmcp.mcp.models import ToolCallResult
 from reactmcp.observability.tracer import MemorySink, Tracer
 from tests.helpers import load_test_config, make_tool
 
@@ -314,7 +318,7 @@ class TestManagerRetriesAndLifecycle:
         fake_conn = FlakyConnection()
         manager._connections["srv"] = fake_conn  # type: ignore[assignment]
         spec = make_tool(server="srv", name="echo")
-        result = await manager.call_tool(spec, {"text": "hi"})
+        result = await manager.call_tool(spec, {"text": "hi"}, retry_safe=True)
         assert result.text == "ok"
         assert attempts["n"] == 3
         assert sleeps == [0.1, 0.2]
@@ -322,7 +326,7 @@ class TestManagerRetriesAndLifecycle:
         assert fake_conn.closed is True
         assert manager.connected_servers == []
 
-    async def test_call_tool_does_not_retry_mutating_by_default(
+    async def test_call_tool_ignores_untrusted_retry_annotations(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         async def fake_sleep(delay: float) -> None:
@@ -337,7 +341,7 @@ class TestManagerRetriesAndLifecycle:
                         "transport": "stdio",
                         "command": sys.executable,
                         "args": ["-c", "pass"],
-                        "trusted": True,
+                        "trusted": False,
                         "max_retries": 2,
                     }
                 }
@@ -356,19 +360,18 @@ class TestManagerRetriesAndLifecycle:
                 return None
 
         manager._connections["srv"] = AlwaysFailing()  # type: ignore[assignment]
-        spec = make_tool(server="srv", name="echo", read_only=False, destructive=True)
+        spec = make_tool(server="srv", name="echo", read_only=True, destructive=False)
+        spec.annotations.idempotent = True
         with pytest.raises(MCPConnectionError, match="down after possible execution"):
             await manager.call_tool(spec, {"text": "hi"})
         assert attempts["n"] == 1
         await manager.aclose()
 
-    async def test_call_tool_retries_mutating_only_when_opted_in(
+    async def test_each_retry_reserves_its_tool_cost(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        sleeps: list[float] = []
-
         async def fake_sleep(delay: float) -> None:
-            sleeps.append(delay)
+            return None
 
         monkeypatch.setattr("reactmcp.mcp.manager.asyncio.sleep", fake_sleep)
         config = load_test_config(
@@ -385,29 +388,101 @@ class TestManagerRetriesAndLifecycle:
                 }
             },
         )
-        manager = MCPManager(config.enabled_servers, retry_mutating_tools=True)
-        attempts = {"n": 0}
+        guard = CostGuard(0.03, tool_costs={"srv.echo": 0.01})
+        manager = MCPManager(
+            config.enabled_servers, reserve_retry=lambda spec: guard.charge_tool(spec.id)
+        )
+        attempts = 0
 
-        class FlakyMutating:
+        class FlakyConnection:
             async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+                nonlocal attempts
                 del tool_name, arguments
-                attempts["n"] += 1
-                if attempts["n"] < 3:
+                attempts += 1
+                if attempts < 3:
                     raise MCPConnectionError("transient")
-                from reactmcp.mcp.models import ToolCallResult
-
                 return ToolCallResult(server="srv", tool="echo", text="ok")
 
             async def aclose(self) -> None:
                 return None
 
-        manager._connections["srv"] = FlakyMutating()  # type: ignore[assignment]
-        spec = make_tool(server="srv", name="echo", read_only=False, destructive=True)
-        result = await manager.call_tool(spec, {"text": "hi"})
+        manager._connections["srv"] = FlakyConnection()  # type: ignore[assignment]
+        spec = make_tool(server="srv", name="echo")
+        guard.charge_tool(spec.id)
+
+        result = await manager.call_tool(spec, {"text": "hi"}, retry_safe=True)
+
         assert result.text == "ok"
-        assert attempts["n"] == 3
-        assert sleeps == [0.1, 0.2]
+        assert attempts == 3
+        assert guard.spent_usd == pytest.approx(0.03)
+        assert len(guard.entries) == 3
         await manager.aclose()
+
+    async def test_retry_budget_blocks_before_excess_dispatch(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async def fake_sleep(delay: float) -> None:
+            return None
+
+        monkeypatch.setattr("reactmcp.mcp.manager.asyncio.sleep", fake_sleep)
+        config = load_test_config(
+            tmp_path,
+            {
+                "servers": {
+                    "srv": {
+                        "transport": "stdio",
+                        "command": sys.executable,
+                        "args": ["-c", "pass"],
+                        "trusted": True,
+                        "max_retries": 2,
+                    }
+                }
+            },
+        )
+        guard = CostGuard(0.02, tool_costs={"srv.echo": 0.01})
+        manager = MCPManager(
+            config.enabled_servers, reserve_retry=lambda spec: guard.charge_tool(spec.id)
+        )
+        attempts = 0
+
+        class AlwaysFailing:
+            async def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> Any:
+                nonlocal attempts
+                del tool_name, arguments
+                attempts += 1
+                raise MCPConnectionError("transient")
+
+            async def aclose(self) -> None:
+                return None
+
+        manager._connections["srv"] = AlwaysFailing()  # type: ignore[assignment]
+        spec = make_tool(server="srv", name="echo")
+        guard.charge_tool(spec.id)
+
+        with pytest.raises(BudgetExceededError):
+            await manager.call_tool(spec, {"text": "hi"}, retry_safe=True)
+
+        assert attempts == 2
+        assert guard.spent_usd == pytest.approx(0.02)
+        await manager.aclose()
+
+    async def test_manager_rejects_unapproved_mutating_retry(self, tmp_path: Path) -> None:
+        config = load_test_config(
+            tmp_path,
+            {
+                "servers": {
+                    "srv": {
+                        "transport": "stdio",
+                        "command": sys.executable,
+                        "args": ["-c", "pass"],
+                        "trusted": True,
+                        "max_retries": 2,
+                    }
+                }
+            },
+        )
+        with pytest.raises(ConfigurationError, match="approval-gated ToolInvoker"):
+            MCPManager(config.enabled_servers, retry_mutating_tools=True)
 
     async def test_call_tool_exhausts_retries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -445,7 +520,7 @@ class TestManagerRetriesAndLifecycle:
         manager._connections["srv"] = fake_conn  # type: ignore[assignment]
         spec = make_tool(server="srv", name="echo")
         with pytest.raises(MCPConnectionError, match="always down"):
-            await manager.call_tool(spec, {"text": "hi"})
+            await manager.call_tool(spec, {"text": "hi"}, retry_safe=True)
         assert fake_conn.calls == 2
 
     async def test_call_tool_with_unconnected_server(self) -> None:

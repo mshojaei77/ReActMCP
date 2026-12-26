@@ -151,6 +151,7 @@ servers:
 | `max_tool_output_chars` | int | `20000` | 500–500000; envelope content bound |
 | `max_synthesis_retries` | int | `0` | 0–2; reserved |
 | `approval_required_above_usd` | float or null | `null` | Per-call estimated cost requiring approval |
+| `retry_mutating_tools` | bool | `false` | Allow recovery to propose a mutating retry; each retry still requires a fresh approval because the first call may have taken effect |
 
 ### `tool_profiles.<name>`
 

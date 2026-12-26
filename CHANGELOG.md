@@ -63,9 +63,11 @@ product built on this engine; `reactmcp` remains the library/CLI identity.
 - `CostGuard.charge_tool` is now atomic: the budget check and charge append
   happen under one lock, so concurrent calls cannot collectively overshoot
   `max_usd`.
-- MCP tool retries now apply only to read-only/idempotent tools by default.
-  Mutating tools are not retried unless `execution.retry_mutating_tools: true`
-  is set, avoiding duplicate side effects after ambiguous connection failures.
+- MCP transport retries require the invoker's locally established read-only
+  classification. Mutating recovery can be proposed only with
+  `execution.retry_mutating_tools: true` and always needs fresh user approval
+  after an ambiguous failure. Each physical retry reserves tool cost before
+  dispatch; server annotations alone cannot authorize a replay.
 
 ### Removed
 

@@ -11,7 +11,7 @@ import asyncio
 import json
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AsyncExitStack
 from typing import Any
 
@@ -309,12 +309,16 @@ class MCPManager:
         *,
         tracer: Tracer | None = None,
         retry_mutating_tools: bool = False,
-        reserve_retry: Any = None,
+        reserve_retry: Callable[[ToolSpec], object] | None = None,
     ) -> None:
+        if retry_mutating_tools:
+            raise ConfigurationError(
+                "MCPManager cannot retry potentially mutating tools. "
+                "Use the approval-gated ToolInvoker recovery path."
+            )
         self._reserve_retry = reserve_retry
         self._configs = dict(servers)
         self._tracer = tracer
-        self._retry_mutating_tools = retry_mutating_tools
         self._connections: dict[str, MCPServerConnection] = {}
         self._failures: list[ServerFailure] = []
 
@@ -419,19 +423,17 @@ class MCPManager:
         self._connections[name] = connection
         return tools
 
-    async def call_tool(self, spec: ToolSpec, arguments: dict[str, Any]) -> ToolCallResult:
+    async def call_tool(
+        self, spec: ToolSpec, arguments: dict[str, Any], *, retry_safe: bool = False
+    ) -> ToolCallResult:
         connection = self._connections.get(spec.server)
         if connection is None:
             raise MCPConnectionError(
                 f"MCP server {spec.server!r} is not connected", server=spec.server
             )
         config = self._configs[spec.server]
-        # Retries can duplicate side effects when a connection error surfaces
-        # after the server executed a non-idempotent tool. Read-only and
-        # idempotent tools are safe to retry; mutating tools require opt-in.
-        retry_safe = (
-            config.trusted and (spec.annotations.idempotent or spec.annotations.read_only)
-        ) or self._retry_mutating_tools
+        # The invoker supplies this only after local policy classifies the call
+        # as read-only. Remote idempotent hints do not make a mutation replayable.
         attempts = (config.max_retries + 1) if retry_safe else 1
         last_error: MCPConnectionError | None = None
         for attempt in range(attempts):

@@ -99,7 +99,10 @@ class FakeMCPManager:
             raise self.discover_error
         return self.tools, self.failures
 
-    async def call_tool(self, spec: ToolSpec, arguments: dict[str, Any]) -> ToolCallResult:
+    async def call_tool(
+        self, spec: ToolSpec, arguments: dict[str, Any], *, retry_safe: bool = False
+    ) -> ToolCallResult:
+        del retry_safe
         self.calls.append((spec.id, dict(arguments)))
         item = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
         if isinstance(item, BaseException):
@@ -763,7 +766,10 @@ class TestRuntimeToolsAndFailures:
             message for message in model.seen_messages[1] if getattr(message, "type", "") == "tool"
         ]
         assert len(tool_messages) == 1
-        assert "upstream exploded" in str(tool_messages[0].content)
+        error_envelope = json.loads(tool_messages[0].content)
+        assert error_envelope["untrusted_tool_output"] is True
+        assert error_envelope["source"] == "srv.echo"
+        assert "upstream exploded" in error_envelope["content"]
 
     async def test_model_usage_over_budget_marks_budget_exceeded(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

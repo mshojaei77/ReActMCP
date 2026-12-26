@@ -246,7 +246,6 @@ class AgentRuntime:
             manager = MCPManager(
                 config.enabled_servers,
                 tracer=tracer,
-                retry_mutating_tools=config.execution.retry_mutating_tools,
                 reserve_retry=lambda spec: cost_guard.charge_tool(
                     spec.id, resolve_tool_cost(config, spec)
                 ),
@@ -325,7 +324,7 @@ class AgentRuntime:
                 config_name=chosen_model_name,
                 env=self._env,
                 require_tool_calling=True,
-                **({"streaming":True} if observer else {}),
+                **({"streaming": True} if observer else {}),
             )
 
             policy = PermissionEngine(config.policies, execution=execution)
@@ -414,7 +413,7 @@ class AgentRuntime:
             invoke_kwargs: dict[str, Any] = {
                 "input": {"messages": [{"role": "user", "content": goal_text}]},
                 "config": {
-                    "callbacks": [callback,observer] if observer else [callback],
+                    "callbacks": [callback, observer] if observer else [callback],
                     "recursion_limit": max(25, execution.max_steps * 3 + 5),
                 },
             }

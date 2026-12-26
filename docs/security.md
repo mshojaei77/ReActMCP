@@ -31,9 +31,10 @@ and reasoned about separately.
 6. Default -> allowed.
 
 Patterns are shell-style (`fnmatch`) and match either `server.tool` or the bare
-tool name. Read-only status comes from MCP `readOnlyHint` annotations or
-`policies.read_only_tools`. Tool calls on an unknown server are rejected as
-protocol errors.
+tool name. Read-only status comes from `policies.read_only_tools`, or from an
+MCP `readOnlyHint` only when the server is locally marked trusted. Untrusted
+annotations cannot reduce approval or retry requirements. Tool calls on an
+unknown server are rejected as protocol errors.
 
 Approval is an explicit handler callback (`ApprovalHandler`) that receives tool
 id, name, description, arguments, reason and optional risk score. If no handler
@@ -50,8 +51,10 @@ In `ToolInvoker`, a risk decision can only **add** an approval requirement:
 - risk score >= 2 (on the 0–3 rubric), missing/unknown value, escalation,
   denial or a decision error all require approval (fail closed);
 - loop-control can stop a repeated call early;
-- recovery can retry a retryable failure once only on an explicit `retry`
-  decision;
+- recovery can propose one retry of a retryable failure. Read-only retries use
+  the locally classified `read_only` state and charge each physical attempt.
+  A configured mutating retry requires a fresh approval after the ambiguous
+  failure, even when the decision says `retry`;
 - no decision outcome can override a policy denial, deny-list entry, budget
   limit or schema failure.
 

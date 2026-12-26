@@ -864,10 +864,14 @@ class TestFirecrawlServer:
             "map_website",
             "extract_structured_data",
         }
+        assert all(tool.annotations is not None for tool in tools.values())
         assert all(
-            tool.annotations is not None and tool.annotations.read_only_hint is True
-            for tool in tools.values()
+            tool.annotations.read_only_hint is True
+            for name, tool in tools.items()
+            if name != "crawl_website"
         )
+        assert tools["crawl_website"].annotations.read_only_hint is False
+        assert tools["crawl_website"].annotations.idempotent_hint is False
         assert tools["scrape_url"].input_schema["required"] == ["url"]
         assert tools["crawl_website"].input_schema["required"] == ["url"]
         assert tools["check_crawl_status"].input_schema["required"] == ["job_id"]

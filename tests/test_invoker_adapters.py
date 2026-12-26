@@ -43,7 +43,10 @@ class FakeManager:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self._index = 0
 
-    async def call_tool(self, spec: ToolSpec, arguments: dict[str, Any]) -> ToolCallResult:
+    async def call_tool(
+        self, spec: ToolSpec, arguments: dict[str, Any], *, retry_safe: bool = False
+    ) -> ToolCallResult:
+        del retry_safe
         self.calls.append((spec.id, dict(arguments)))
         index = min(self._index, len(self.responses) - 1)
         self._index += 1
@@ -534,6 +537,59 @@ class TestDecisionIntegration:
         assert invoker.tool_call_count == 1
         assert sink.events[-1].kind is EventKind.TOOL_RESULT
         assert sink.events[-1].status is EventStatus.OK
+
+    async def test_mutating_recovery_requires_approval_and_reserves_cost(
+        self, tmp_path: Path
+    ) -> None:
+        decisions_config = deep_merge(
+            {"enabled": True, "provider": "deterministic"}, _only_task("recovery")
+        )
+        requests: list[ApprovalRequest] = []
+
+        def approve(request: ApprovalRequest) -> bool:
+            requests.append(request)
+            return True
+
+        invoker, manager, _, guard, _ = _invoker(
+            tmp_path,
+            server_trusted=True,
+            server_cost=0.01,
+            execution_extra={"max_usd": 0.02, "retry_mutating_tools": True},
+            decisions_config=decisions_config,
+            manager_responses=[MCPConnectionError("connection lost after dispatch"), "done"],
+            approval_handler=approve,
+        )
+        spec = make_tool(server="srv", name="mutate", read_only=False, destructive=True)
+
+        assert await invoker.invoke(spec, {"text": "change"}) == "done"
+
+        assert len(manager.calls) == 2
+        assert len(requests) == 1
+        assert "repeat a side effect" in requests[0].reason
+        assert guard.spent_usd == pytest.approx(0.02)
+
+    async def test_mutating_recovery_without_approval_does_not_repeat(self, tmp_path: Path) -> None:
+        decisions_config = deep_merge(
+            {"enabled": True, "provider": "deterministic"}, _only_task("recovery")
+        )
+        invoker, manager, _, guard, _ = _invoker(
+            tmp_path,
+            server_trusted=True,
+            server_cost=0.01,
+            execution_extra={"max_usd": 0.02, "retry_mutating_tools": True},
+            decisions_config=decisions_config,
+            manager_responses=[
+                MCPConnectionError("connection lost after dispatch"),
+                "must not run",
+            ],
+        )
+        spec = make_tool(server="srv", name="mutate", read_only=False, destructive=True)
+
+        with pytest.raises(ApprovalRequiredError, match="requires explicit approval"):
+            await invoker.invoke(spec, {"text": "change"})
+
+        assert len(manager.calls) == 1
+        assert guard.spent_usd == pytest.approx(0.01)
 
     async def test_recovery_retries_at_most_once(self, tmp_path: Path) -> None:
         decisions_config = deep_merge(

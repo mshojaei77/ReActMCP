@@ -366,18 +366,14 @@ class ToolInvoker:
         while True:
             attempt += 1
             try:
-                result = await self._manager.call_tool(spec, arguments)
+                result = await self._manager.call_tool(spec, arguments, retry_safe=read_only)
                 return result.text
             except (MCPToolError, MCPConnectionError, MCPProtocolError) as exc:
                 if (
                     self._decisions is not None
                     and recovery_retries < 1
                     and exc.retryable
-                    and (
-                        read_only
-                        or (server.trusted and spec.annotations.idempotent)
-                        or self._config.execution.retry_mutating_tools
-                    )
+                    and (read_only or self._config.execution.retry_mutating_tools)
                 ):
                     try:
                         recovery = await self._decisions.decide_recovery(
@@ -397,6 +393,41 @@ class ToolInvoker:
                         and not recovery.denied
                         and recovery.value == "retry"
                     ):
+                        if not read_only:
+                            reason = (
+                                "Retry may repeat a side effect after an ambiguous tool failure."
+                            )
+                            request = ApprovalRequest(
+                                tool_id=spec.id,
+                                tool_name=spec.name,
+                                description=spec.description,
+                                arguments=arguments,
+                                reason=reason,
+                                risk_score=risk_score,
+                            )
+                            self._emit(
+                                EventKind.APPROVAL_REQUESTED,
+                                status=EventStatus.PENDING,
+                                data={"tool": spec.id, "reason": reason, "risk_score": risk_score},
+                            )
+                            approved = await self._approve(request)
+                            self._emit(
+                                EventKind.APPROVAL_RESOLVED,
+                                status=EventStatus.OK if approved else EventStatus.BLOCKED,
+                                data={"tool": spec.id, "approved": approved},
+                            )
+                            if not approved:
+                                self.blocked_calls += 1
+                                self._emit(
+                                    EventKind.TOOL_BLOCKED,
+                                    status=EventStatus.BLOCKED,
+                                    data={"tool": spec.id, "stage": "retry_approval"},
+                                )
+                                raise ApprovalRequiredError(
+                                    f"Retry of {spec.id!r} requires explicit approval",
+                                    tool=spec.id,
+                                    reason=reason,
+                                ) from exc
                         self._cost_guard.charge_tool(spec.id, estimated_cost)
                         recovery_retries += 1
                         await asyncio.sleep(0.05)

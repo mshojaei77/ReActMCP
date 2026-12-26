@@ -85,8 +85,11 @@ failures.
    values or a failed decision require approval (fail closed).
 5. Approval gate. With no handler, approval-required calls are denied.
 6. Cost pre-flight via `CostGuard.charge_tool`.
-7. MCP call through `MCPManager` (with bounded connection retries). Optional
-   recovery decision may approve one retry of a retryable failure.
+7. MCP call through `MCPManager`. Bounded transport retries require the
+   invoker's local read-only classification and reserve the cost for every
+   physical attempt. A mutating recovery decision may propose one retry only
+   when explicitly enabled, and the invoker requires fresh approval because
+   the original call may have taken effect.
 8. Output envelope rendered by the adapter (`wrap_untrusted_tool_output`).
 
 Decisions can only add approval requirements here; they can never bypass a
