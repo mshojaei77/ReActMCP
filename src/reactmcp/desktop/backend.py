@@ -7,8 +7,10 @@ import os
 import platform
 import sys
 import uuid
+from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from reactmcp.core.config import load_config
 from reactmcp.desktop.protocol import BACKEND_VERSION, event
@@ -19,19 +21,20 @@ from reactmcp.personal import (
     PersonalStore,
     TaskStore,
 )
-from reactmcp.personal.storage import default_db_path
 from reactmcp.personal.sessions import TurnRunner
+from reactmcp.personal.storage import default_db_path
 
 Emitter = Callable[[object], None]
 
 
 class Backend:
     streaming = False
+    task_engine_active = False
 
     def request_shutdown(self) -> None:
         self.shutdown()
 
-    def approve(self, params: dict[str,Any]) -> dict[str,bool]:
+    def approve(self, params: dict[str, Any]) -> dict[str, bool]:
         raise ValueError("No approval pending")
 
     def __init__(
@@ -41,11 +44,15 @@ class Backend:
         db_path: str | Path | None = None,
         emit: Emitter | None = None,
         runner: TurnRunner | None = None,
+        env: dict[str, str] | None = None,
+        load_env_file: bool = True,
     ) -> None:
         self.version = BACKEND_VERSION
         self.config_path = config_path or os.environ.get("REACTOR_CONFIG") or None
         self.db_path = Path(db_path or os.environ.get("REACTOR_DB_PATH") or default_db_path())
         self._emit = emit
+        self._env = env
+        self._load_env_file = load_env_file
         self._history_limit = 8
         self._memory_limit = 5
         self._executions: dict[str, asyncio.Task[Any]] = {}
@@ -57,7 +64,12 @@ class Backend:
         self.integrations = IntegrationStore(self.db_path)
         self.chat = ChatService(
             self.store,
-            runner or AgentTurnRunner(self.config_path),
+            runner
+            or AgentTurnRunner(
+                self.config_path,
+                env=self._env,
+                load_env_file=self._load_env_file,
+            ),
             history_limit=self._history_limit,
             memory_limit=self._memory_limit,
         )
@@ -82,6 +94,10 @@ class Backend:
 
     # ------------------------------------------------------------------
     async def health(self) -> dict[str, Any]:
+        config_path = self.config_path
+        config_exists = (
+            await asyncio.to_thread(Path(config_path).exists) if config_path is not None else False
+        )
         return {
             "ok": True,
             "protocol_version": 1,
@@ -93,16 +109,16 @@ class Backend:
                 "writable": os.access(self.db_path.parent, os.W_OK),
             },
             "config": {
-                "path": self.config_path,
-                "exists": bool(self.config_path) and Path(self.config_path).exists(),
+                "path": config_path,
+                "exists": config_exists,
             },
             "runtime": {
-                "task_engine": True,
+                "task_engine": self.task_engine_active,
                 "chat_service": True,
                 "agent_extra_installed": _agent_extra_installed(),
             },
             "active_executions": len(self._executions),
-            "streaming_supported": False,
+            "streaming_supported": self.streaming,
         }
 
     # ------------------------------------------------------------------
@@ -114,7 +130,7 @@ class Backend:
         include_memory: bool,
         execution_id: str,
     ) -> dict[str, Any]:
-        task=asyncio.current_task()
+        task = asyncio.current_task()
         if not task or execution_id in self._executions:
             raise ValueError("Execution ID already active")
         self._executions[execution_id] = task
@@ -203,7 +219,7 @@ class Backend:
             "data_dir": str(self.db_path.parent),
             "history_limit": self._history_limit,
             "memory_limit": self._memory_limit,
-            "streaming_supported": False,
+            "streaming_supported": self.streaming,
             "active_executions": len(self._executions),
         }
 
@@ -236,7 +252,11 @@ class Backend:
         path = Path(self.config_path)
         if not path.exists():
             return None
-        return load_config(self.config_path)
+        return load_config(
+            self.config_path,
+            env=self._env,
+            load_env_file=self._load_env_file,
+        )
 
     async def provider_list(self) -> dict[str, Any]:
         config = self._load_config()
@@ -270,7 +290,8 @@ class Backend:
         if model is None:
             return {"configured": False, "reason": "default model missing", "streaming": False}
         env_name = model.resolved_api_key_env
-        has_key = bool(env_name and os.environ.get(env_name))
+        env = os.environ if self._env is None else self._env
+        has_key = bool(env_name and env.get(env_name))
         return {
             "configured": True,
             "default_model": config.default_model,
@@ -279,7 +300,7 @@ class Backend:
             "api_key_env": env_name,
             "has_api_key": has_key,
             "base_url": model.resolved_base_url,
-            "streaming": False,  # the current runtime is one-shot
+            "streaming": self.streaming and model.capabilities.streaming,
         }
 
     # ------------------------------------------------------------------
@@ -310,10 +331,8 @@ class Backend:
         for task in list(self._executions.values()):
             task.cancel()
         for store in (self.store, self.tasks, self.integrations):
-            try:
+            with suppress(Exception):
                 store.close()
-            except Exception:  # noqa: BLE001 - shutdown must not raise
-                pass
         self._stores_closed = True
 
 

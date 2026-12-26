@@ -15,12 +15,12 @@
     "@kobalte/core": "^2.1.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-opener": "^2",
     "solid-js": "^1.9.3",
     "tailwindcss": "^4.3.5"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
+    "playwright-core": "^1.66.1",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vite-plugin-solid": "^2.11.12"

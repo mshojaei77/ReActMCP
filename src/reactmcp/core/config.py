@@ -90,6 +90,57 @@ def _expand_tree(value: Any, env: Mapping[str, str]) -> Any:
     return value
 
 
+def _apply_ai_environment(data: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
+    """Apply the documented AI_* profile while keeping credentials in the environment."""
+    raw_provider = (env.get("AI_PROVIDER") or "").strip().lower()
+    if not raw_provider:
+        return data
+
+    providers = {
+        "compatible": ModelProvider.CUSTOM.value,
+        "custom": ModelProvider.CUSTOM.value,
+        "openai": ModelProvider.OPENAI.value,
+        "openrouter": ModelProvider.OPENROUTER.value,
+        "ollama": ModelProvider.OLLAMA.value,
+        "vllm": ModelProvider.VLLM.value,
+    }
+    provider = providers.get(raw_provider)
+    if provider is None:
+        raise ConfigurationError(
+            "Unsupported AI_PROVIDER. Choose compatible, openai, openrouter, ollama or vllm."
+        )
+
+    source_models = data.get("models")
+    if not isinstance(source_models, dict):
+        raise ConfigurationError("AI_PROVIDER requires a configured models object")
+    profile_name = str(data.get("default_model") or "default")
+    existing = source_models.get(profile_name, {})
+    if not isinstance(existing, dict):
+        raise ConfigurationError("AI_PROVIDER requires the default model to be an object")
+
+    model_settings = dict(existing)
+    model_settings["provider"] = provider
+    model_settings["api_key_env"] = (
+        "AI_API_KEY"
+        if provider
+        in {ModelProvider.CUSTOM.value, ModelProvider.OPENAI.value, ModelProvider.OPENROUTER.value}
+        else None
+    )
+    if env.get("AI_DEFAULT_MODEL"):
+        model_settings["model"] = env["AI_DEFAULT_MODEL"]
+    if env.get("AI_BASE_URL"):
+        model_settings["base_url"] = env["AI_BASE_URL"]
+    if provider == ModelProvider.CUSTOM.value and not model_settings.get("base_url"):
+        raise ConfigurationError("AI_PROVIDER=compatible requires AI_BASE_URL")
+
+    result = dict(data)
+    models = dict(source_models)
+    models[profile_name] = model_settings
+    result["models"] = models
+    result["default_model"] = profile_name
+    return result
+
+
 class ModelCapabilities(_StrictModel):
     """Explicit capabilities. Never assume every OpenAI-compatible server has all of them."""
 
@@ -624,6 +675,8 @@ def load_config(
 
     if is_legacy_config(expanded):
         expanded = migrate_legacy_config(expanded)
+
+    expanded = _apply_ai_environment(expanded, source_env)
 
     try:
         config = ReActMCPConfig.model_validate(expanded)

@@ -12,10 +12,8 @@ from typing import Any
 
 from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.protocol import (
-    Error,
     Request,
     Response,
-    event,
     fail,
     ok,
 )
@@ -43,7 +41,6 @@ class Dispatcher:
         self._handlers[method] = handler
 
     def _register_defaults(self) -> None:
-        b = self._backend
         self.register("system.hello", self._hello)
         self.register("system.health", self._health)
         self.register("system.shutdown", self._shutdown)
@@ -78,7 +75,7 @@ class Dispatcher:
             return fail(request.id, "INVALID_PARAMS", str(exc))
         except asyncio.CancelledError:
             return fail(request.id, "CANCELLED", "request cancelled")
-        except Exception as exc:  # noqa: BLE001 - boundary serialization
+        except Exception as exc:
             self._backend.log_error(request.method, exc)
             return fail(
                 request.id,
@@ -122,8 +119,8 @@ class Dispatcher:
             "backend_version": self._backend.version,
             "capabilities": {
                 "streaming": self._backend.streaming,
-                "tasks": True,
-                "integrations": True,
+                "tasks": self._backend.task_engine_active,
+                "integrations": False,
                 "cancellation": True,
             },
             "message": "ReActor desktop sidecar ready",

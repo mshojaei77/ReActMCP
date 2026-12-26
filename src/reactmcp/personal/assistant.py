@@ -22,11 +22,13 @@ class AgentTurnRunner(TurnRunner):
         profile: str | None = None,
         max_usd: float | None = None,
         env: dict[str, str] | None = None,
+        load_env_file: bool = True,
     ) -> None:
         self._config_path = config_path
         self._profile = profile
         self._max_usd = max_usd
         self._env = env
+        self._load_env_file = load_env_file
         self._config: Any | None = None
         self._runtime: Any | None = None
 
@@ -35,7 +37,11 @@ class AgentTurnRunner(TurnRunner):
             from reactmcp.agents.runtime import AgentRuntime
             from reactmcp.core.config import load_config
 
-            self._config = load_config(self._config_path)
+            self._config = load_config(
+                self._config_path,
+                env=self._env,
+                load_env_file=self._load_env_file,
+            )
             self._runtime = AgentRuntime(self._config, env=self._env)
         return self._runtime
 

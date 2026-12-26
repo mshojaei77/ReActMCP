@@ -10,11 +10,14 @@ use std::{
     time::Duration,
 };
 
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, ChildStdin},
-    process::{Child, Command},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command},
     sync::{oneshot, Mutex},
     time::sleep,
 };
@@ -22,6 +25,78 @@ use tokio::{
 use crate::models::{Request, Response};
 
 pub const EVENT_CHANNEL: &str = "reactor://event";
+
+#[cfg(windows)]
+struct ChildJob {
+    handle: OwnedHandle,
+}
+
+#[cfg(windows)]
+impl ChildJob {
+    fn new() -> Result<Self, String> {
+        use windows_sys::Win32::System::JobObjects::{
+            CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        };
+
+        let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if raw.is_null() {
+            return Err(format!(
+                "create backend job object: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let applied = unsafe {
+            SetInformationJobObject(
+                handle.as_raw_handle() as _,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        };
+        if applied == 0 {
+            return Err(format!(
+                "configure backend job object: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Self { handle })
+    }
+
+    fn assign(&self, child: &Child) -> Result<(), String> {
+        use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
+
+        let process = child
+            .raw_handle()
+            .ok_or_else(|| "backend process exited before job assignment".to_string())?;
+        let assigned =
+            unsafe { AssignProcessToJobObject(self.handle.as_raw_handle() as _, process as _) };
+        if assigned == 0 {
+            return Err(format!(
+                "assign backend process to job object: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+struct ChildJob;
+
+#[cfg(not(windows))]
+impl ChildJob {
+    fn new() -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    fn assign(&self, _child: &Child) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 #[derive(Clone)]
 pub struct SpawnSpec {
@@ -38,18 +113,28 @@ impl SpawnSpec {
         let data_dir = std::env::var("REACTOR_DATA_DIR").unwrap_or_else(|_| {
             std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into()) + "/ReActor"
         });
-        let mut env = vec![
+        let env = vec![
             (
                 "PYTHONPATH".to_string(),
                 root.join("src").to_string_lossy().to_string(),
             ),
             ("REACTOR_DATA_DIR".to_string(), data_dir),
+            ("REACTOR_DEV_MODE".to_string(), "1".to_string()),
+            ("PYTHONUTF8".to_string(), "1".to_string()),
+            (
+                "REACTOR_CONFIG".to_string(),
+                std::env::var("REACTOR_CONFIG")
+                    .unwrap_or_else(|_| root.join("reactmcp.yaml").to_string_lossy().to_string()),
+            ),
         ];
-        if let Ok(config) = std::env::var("REACTOR_CONFIG") {
-            env.push(("REACTOR_CONFIG".to_string(), config));
-        }
+        let project_python = root.join(".venv").join("Scripts").join("python.exe");
+        let default_python = if project_python.is_file() {
+            project_python.to_string_lossy().to_string()
+        } else {
+            "python".to_string()
+        };
         Self {
-            program: std::env::var("REACTOR_PYTHON").unwrap_or_else(|_| "python".into()),
+            program: std::env::var("REACTOR_PYTHON").unwrap_or(default_python),
             args: vec!["-m".into(), "reactmcp.desktop.entrypoint".into()],
             cwd: root,
             env,
@@ -61,6 +146,7 @@ struct Inner {
     stdin: Mutex<Option<ChildStdin>>,
     pending: Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
     child: Mutex<Option<Child>>,
+    job: ChildJob,
     shutdown_flag: AtomicBool,
 }
 
@@ -71,7 +157,8 @@ pub struct RpcClient {
 
 impl RpcClient {
     pub async fn spawn(spec: SpawnSpec, app: AppHandle) -> Result<Self, String> {
-        let (child, stdout) = spawn_process(&spec).await?;
+        let job = ChildJob::new()?;
+        let (mut child, stdout, stderr) = spawn_process(&spec, &job).await?;
         let stdin = child
             .stdin
             .take()
@@ -80,44 +167,65 @@ impl RpcClient {
             stdin: Mutex::new(Some(stdin)),
             pending: Mutex::new(HashMap::new()),
             child: Mutex::new(Some(child)),
+            job,
             shutdown_flag: AtomicBool::new(false),
         });
 
         let supervisor_inner = inner.clone();
+        let supervisor_app = app.clone();
         tauri::async_runtime::spawn(async move {
-            supervise(supervisor_inner, spec, app, Some(stdout)).await;
+            supervise(
+                supervisor_inner,
+                spec,
+                supervisor_app,
+                Some(stdout),
+                Some(stderr),
+            )
+            .await;
         });
 
         let client = Self {
             inner,
             shutting: AtomicBool::new(false),
         };
-        match tokio::time::timeout(Duration::from_secs(10), client.request("system.hello", json!({}))).await {
-            Ok(Ok(_)) => {}
+        let handshake = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.request("system.hello", json!({})),
+        )
+        .await;
+        match handshake {
+            Ok(Ok(result)) if result.get("protocol_version").and_then(Value::as_u64) == Some(1) => {
+                Ok(client)
+            }
+            Ok(Ok(_)) => {
+                client.force_stop().await;
+                Err("sidecar handshake returned an incompatible protocol version".into())
+            }
             Ok(Err(error)) => {
-                let _ = app.emit(
-                    EVENT_CHANNEL,
-                    json!({"type":"event","event":"system.error","payload":{"message":format!("sidecar handshake failed: {error}")}}),
-                );
+                client.force_stop().await;
+                Err(format!("sidecar handshake failed: {error}"))
             }
             Err(_) => {
-                let _ = app.emit(
-                    EVENT_CHANNEL,
-                    json!({"type":"event","event":"system.error","payload":{"message":"sidecar handshake timed out"}}),
-                );
+                client.force_stop().await;
+                Err("sidecar handshake timed out".into())
             }
         }
-        Ok(client)
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
-        if self.shutting.load(Ordering::SeqCst) {
+        self.request_internal(method, params, false).await
+    }
+
+    async fn request_internal(
+        &self,
+        method: &str,
+        params: Value,
+        allow_shutdown: bool,
+    ) -> Result<Value, String> {
+        if self.shutting.load(Ordering::SeqCst) && !allow_shutdown {
             return Err("sidecar is shutting down".into());
         }
         let id = uuid::Uuid::new_v4().to_string();
-        let (tx, rx) = oneshot::channel();
-        self.inner.pending.lock().await.insert(id.clone(), tx);
-
         let payload = serde_json::to_string(&Request {
             protocol_version: 1,
             id: id.clone(),
@@ -125,12 +233,23 @@ impl RpcClient {
             params,
         })
         .map_err(|e| format!("serialize request: {e}"))?;
+        if payload.len() + 1 > 1_000_000 {
+            return Err("request exceeds the IPC message limit".into());
+        }
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut pending = self.inner.pending.lock().await;
+            if pending.len() >= 128 {
+                return Err("too many pending sidecar requests".into());
+            }
+            pending.insert(id.clone(), tx);
+        }
 
         let write = async {
             let mut stdin_guard = self.inner.stdin.lock().await;
-            let stdin = stdin_guard
-                .as_mut()
-                .ok_or_else(|| "sidecar stdin is closed".to_string())?;
+            let stdin = stdin_guard.as_mut().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::BrokenPipe, "sidecar stdin is closed")
+            })?;
             stdin.write_all(payload.as_bytes()).await?;
             stdin.write_all(b"\n").await?;
             stdin.flush().await
@@ -150,21 +269,57 @@ impl RpcClient {
         response
     }
 
-    pub async fn shutdown(&self) {
+    async fn force_stop(&self) {
         self.shutting.store(true, Ordering::SeqCst);
         self.inner.shutdown_flag.store(true, Ordering::SeqCst);
-        let _ = self.request("system.shutdown", json!({})).await;
-        sleep(Duration::from_millis(300)).await;
-        if let Some(child) = self.inner.child.lock().await.take() {
-            let _ = child.kill().await;
-        }
         if let Some(mut stdin) = self.inner.stdin.lock().await.take() {
             let _ = stdin.shutdown().await;
         }
+        if let Some(mut child) = self.inner.child.lock().await.take() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+        fail_pending(&self.inner, "sidecar stopped").await;
+    }
+
+    pub async fn shutdown(&self) {
+        if self.shutting.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.inner.shutdown_flag.store(true, Ordering::SeqCst);
+        let _ = tokio::time::timeout(
+            Duration::from_secs(3),
+            self.request_internal("system.shutdown", json!({}), true),
+        )
+        .await;
+        if let Some(mut stdin) = self.inner.stdin.lock().await.take() {
+            let _ = stdin.shutdown().await;
+        }
+        let child = self.inner.child.lock().await.take();
+        if let Some(mut child) = child {
+            if tokio::time::timeout(Duration::from_secs(5), child.wait())
+                .await
+                .is_err()
+            {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+        }
+        fail_pending(&self.inner, "sidecar stopped").await;
     }
 }
 
-async fn spawn_process(spec: &SpawnSpec) -> Result<(Child, tokio::io::ChildStdout), String> {
+async fn fail_pending(inner: &Inner, message: &str) {
+    let pending = std::mem::take(&mut *inner.pending.lock().await);
+    for (_, sender) in pending {
+        let _ = sender.send(Err(message.to_string()));
+    }
+}
+
+async fn spawn_process(
+    spec: &SpawnSpec,
+    job: &ChildJob,
+) -> Result<(Child, ChildStdout, ChildStderr), String> {
     let mut command = Command::new(&spec.program);
     command
         .args(&spec.args)
@@ -176,123 +331,140 @@ async fn spawn_process(spec: &SpawnSpec) -> Result<(Child, tokio::io::ChildStdou
         command.env(key, value);
     }
     let mut child = command.spawn().map_err(|e| format!("spawn sidecar: {e}"))?;
+    if let Err(error) = job.assign(&child) {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return Err(error);
+    }
     let stdout = child
         .stdout
         .take()
         .ok_or_else(|| "sidecar stdout unavailable".to_string())?;
-    Ok((child, stdout))
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "sidecar stderr unavailable".to_string())?;
+    Ok((child, stdout, stderr))
 }
 
 async fn supervise(
     inner: Arc<Inner>,
     spec: SpawnSpec,
     app: AppHandle,
-    first_stdout: Option<tokio::io::ChildStdout>,
+    first_stdout: Option<ChildStdout>,
+    first_stderr: Option<ChildStderr>,
 ) {
     let mut pending_first = first_stdout;
+    let mut pending_stderr = first_stderr;
     let mut attempts: u32 = 0;
 
     loop {
-        let (stdout, mut child) = if let Some(stdout) = pending_first.take() {
-            let child = inner
-                .child
-                .lock()
-                .await
-                .take()
-                .ok_or_else(|| "sidecar child missing".to_string())?;
-            (stdout, child)
-        } else {
-            match spawn_process(&spec).await {
-                Ok((mut child, stdout)) => {
-                    if let Some(stdin) = child.stdin.take() {
-                        *inner.stdin.lock().await = Some(stdin);
+        let (stdout, stderr) =
+            if let (Some(stdout), Some(stderr)) = (pending_first.take(), pending_stderr.take()) {
+                (stdout, stderr)
+            } else {
+                match spawn_process(&spec, &inner.job).await {
+                    Ok((mut child, stdout, stderr)) => {
+                        if let Some(stdin) = child.stdin.take() {
+                            *inner.stdin.lock().await = Some(stdin);
+                        }
+                        *inner.child.lock().await = Some(child);
+                        (stdout, stderr)
                     }
-                    *inner.child.lock().await = Some(child);
-                    (stdout, child)
-                }
-                Err(error) => {
-                    emit_error(&app, &error);
-                    if attempts >= 3 {
-                        break;
-                    }
-                    attempts += 1;
-                    sleep(Duration::from_millis(500 * attempts)).await;
-                    continue;
-                }
-            }
-        };
-
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) => break,
-                Ok(_) => {
-                    attempts = 0;
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
+                    Err(error) => {
+                        emit_error(&app, &error);
+                        if attempts >= 3 {
+                            break;
+                        }
+                        attempts += 1;
+                        sleep(Duration::from_millis(500 * u64::from(attempts))).await;
                         continue;
                     }
-                    match serde_json::from_str::<Value>(trimmed) {
-                        Ok(value)
-                            if value.get("type").and_then(|v| v.as_str()) == Some("response") =>
-                        {
-                            let id = value
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .unwrap_or_default()
-                                .to_string();
-                            let tx = inner.pending.lock().await.remove(&id);
-                            if let Some(tx) = tx {
-                                let parsed: Result<Response, String> =
-                                    serde_json::from_value(value.clone()).map_err(|e| e.to_string());
-                                let response = match parsed {
-                                    Ok(response) => response,
-                                    Err(error) => {
-                                        let _ = tx.send(Err(format!("invalid response: {error}")));
-                                        continue;
-                                    }
-                                };
-                                let result = response.result_or_error().cloned().map_err(|message| {
-                                    format!(
-                                        "{}: {}",
-                                        response
-                                            .error
-                                            .as_ref()
-                                            .map(|e| e.code.as_str())
-                                            .unwrap_or("ERROR"),
-                                        message
-                                    )
-                                });
-                                let _ = tx.send(result);
-                            }
-                        }
-                        Ok(value) => {
-                            let _ = app.emit(EVENT_CHANNEL, value);
-                        }
-                        Err(error) => eprintln!("[reactor] bad sidecar line: {error}"),
-                    }
                 }
-                Err(error) => {
-                    eprintln!("[reactor] sidecar read error: {error}");
+            };
+
+        // Drain backend diagnostics so a full stderr pipe cannot block the
+        // protocol. User-facing errors travel through the redacted IPC path.
+        let stderr_task = tauri::async_runtime::spawn(async move {
+            let mut reader = stderr;
+            let mut sink = tokio::io::sink();
+            let _ = tokio::io::copy(&mut reader, &mut sink).await;
+        });
+        let process_started = std::time::Instant::now();
+        let mut reader = BufReader::new(stdout);
+        loop {
+            match read_frame(&mut reader, 1_000_000).await {
+                Ok(Some(line)) => match serde_json::from_slice::<Value>(&line) {
+                    Ok(value) if value.get("type").and_then(|v| v.as_str()) == Some("response") => {
+                        let id = value
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_string();
+                        let tx = inner.pending.lock().await.remove(&id);
+                        if let Some(tx) = tx {
+                            let parsed: Result<Response, String> =
+                                serde_json::from_value(value.clone()).map_err(|e| e.to_string());
+                            let response = match parsed {
+                                Ok(response) => response,
+                                Err(error) => {
+                                    let _ = tx.send(Err(format!("invalid response: {error}")));
+                                    continue;
+                                }
+                            };
+                            let result = response.result_or_error().cloned().map_err(|message| {
+                                format!(
+                                    "{}: {}",
+                                    response
+                                        .error
+                                        .as_ref()
+                                        .map(|e| e.code.as_str())
+                                        .unwrap_or("ERROR"),
+                                    message
+                                )
+                            });
+                            let _ = tx.send(result);
+                        }
+                    }
+                    Ok(value) => {
+                        let _ = app.emit(EVENT_CHANNEL, value);
+                    }
+                    Err(_) => {
+                        emit_error(&app, "sidecar sent an invalid protocol frame");
+                        break;
+                    }
+                },
+                Ok(None) => break,
+                Err(_) => {
+                    emit_error(
+                        &app,
+                        "sidecar frame exceeded the protocol limit or ended early",
+                    );
                     break;
                 }
             }
         }
 
-        if let Some(child) = inner.child.lock().await.take() {
-            let _ = child.kill().await;
+        fail_pending(&inner, "sidecar exited before replying").await;
+        if let Some(mut child) = inner.child.lock().await.take() {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill().await;
+            }
+            let _ = child.wait().await;
         }
+        let _ = stderr_task.await;
         if inner.shutdown_flag.load(Ordering::SeqCst) {
             break;
+        }
+        if process_started.elapsed() >= Duration::from_secs(60) {
+            attempts = 0;
         }
         if attempts >= 3 {
             emit_error(&app, "sidecar stopped repeatedly; giving up");
             break;
         }
         attempts += 1;
-        sleep(Duration::from_millis(500 * attempts)).await;
+        sleep(Duration::from_millis(500 * u64::from(attempts))).await;
     }
 
     let _ = app.emit(
@@ -301,9 +473,83 @@ async fn supervise(
     );
 }
 
+async fn read_frame(
+    reader: &mut BufReader<ChildStdout>,
+    limit: usize,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut line = Vec::new();
+    loop {
+        let (consumed, finished) = {
+            let buffer = reader.fill_buf().await?;
+            if buffer.is_empty() {
+                if line.is_empty() {
+                    return Ok(None);
+                }
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "incomplete sidecar frame",
+                ));
+            }
+            let consumed = buffer
+                .iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(buffer.len(), |index| index + 1);
+            if line.len().saturating_add(consumed) > limit {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "sidecar frame too large",
+                ));
+            }
+            line.extend_from_slice(&buffer[..consumed]);
+            (consumed, buffer[consumed - 1] == b'\n')
+        };
+        reader.consume(consumed);
+        if finished {
+            return Ok(Some(line));
+        }
+    }
+}
+
 fn emit_error(app: &AppHandle, message: &str) {
     let _ = app.emit(
         EVENT_CHANNEL,
         json!({"type":"event","event":"system.error","payload":{"message":message}}),
     );
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::ChildJob;
+    use std::{
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    use tokio::{process::Command, time::timeout};
+
+    #[tokio::test]
+    async fn closing_the_job_terminates_its_child_process() {
+        let job = ChildJob::new().expect("job object");
+        let mut child = Command::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 30"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("sleep child");
+        job.assign(&child).expect("assign child to job");
+        assert!(child.try_wait().expect("check child").is_none());
+
+        let started = Instant::now();
+        drop(job);
+
+        let _status = match timeout(Duration::from_secs(3), child.wait()).await {
+            Ok(status) => status.expect("wait for child"),
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                panic!("job did not terminate child");
+            }
+        };
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
 }

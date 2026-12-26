@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
-from typing import Any, Literal, Self
+from datetime import UTC, datetime
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -55,7 +55,7 @@ class Event(_Strict):
     event: str
     id: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
 
 
 def parse_request(line: str) -> Request:
@@ -111,5 +111,4 @@ def event(
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
-
+    return datetime.now(UTC).isoformat()

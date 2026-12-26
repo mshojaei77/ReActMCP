@@ -5,39 +5,60 @@ mod sidecar;
 use std::sync::Arc;
 
 use sidecar::RpcClient;
+use tauri::{Emitter, Manager};
+use windows_instance::InstanceGuard;
+
+mod windows_instance;
 
 pub struct AppState {
     pub client: tokio::sync::Mutex<Option<Arc<RpcClient>>>,
-    pub app: tauri::AppHandle,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let _instance_guard = match InstanceGuard::acquire() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return,
+        Err(_) => return,
+    };
     tauri::Builder::default()
         .setup(|app| {
             let state = Arc::new(AppState {
                 client: tokio::sync::Mutex::new(None),
-                app: app.handle().clone(),
             });
             app.manage(state);
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let spec = sidecar::SpawnSpec::dev();
-                match RpcClient::spawn(spec, handle.clone()).await {
-                    Ok(client) => {
-                        *handle.state::<Arc<AppState>>().client.lock().await = Some(Arc::new(client));
+                let mut last_error = None;
+                for attempt in 0..3u64 {
+                    match RpcClient::spawn(spec.clone(), handle.clone()).await {
+                        Ok(client) => {
+                            *handle.state::<Arc<AppState>>().client.lock().await =
+                                Some(Arc::new(client));
+                            return;
+                        }
+                        Err(error) => {
+                            last_error = Some(error);
+                            if attempt < 2 {
+                                tokio::time::sleep(std::time::Duration::from_millis(
+                                    500 * (attempt + 1),
+                                ))
+                                .await;
+                            }
+                        }
                     }
-                    Err(error) => {
-                        let _ = handle.emit(
-                            sidecar::EVENT_CHANNEL,
-                            serde_json::json!({
-                                "type": "event",
-                                "event": "system.error",
-                                "payload": {"message": format!("sidecar failed to start: {error}")}
-                            }),
-                        );
-                    }
+                }
+                if let Some(error) = last_error {
+                    let _ = handle.emit(
+                        sidecar::EVENT_CHANNEL,
+                        serde_json::json!({
+                            "type": "event",
+                            "event": "system.error",
+                            "payload": {"message": format!("sidecar failed to start: {error}")}
+                        }),
+                    );
                 }
             });
             Ok(())

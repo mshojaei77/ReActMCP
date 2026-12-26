@@ -14,10 +14,13 @@ from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.dispatcher import Dispatcher
 from reactmcp.desktop.protocol import (
     MAX_MESSAGE_BYTES,
+    ProtocolError,
     Request,
-    parse_request,
     fail,
+    parse_request,
 )
+
+SOURCE_ROOT = str(Path(__file__).resolve().parents[1] / "src")
 
 
 class FakeRunner:
@@ -66,7 +69,7 @@ async def test_hello_health_and_settings(tmp_path: Path) -> None:
         health = await call(dispatcher, "system.health", {})
         assert health["ok"] is True
         assert health["streaming_supported"] is False
-        assert health["runtime"]["task_engine"] is True
+        assert health["runtime"]["task_engine"] is False
 
         settings = await call(dispatcher, "settings.get", {})
         assert settings["history_limit"] == 8
@@ -130,10 +133,10 @@ async def test_cancellation_acknowledges_and_stops_execution(tmp_path: Path) -> 
             )
         )
         for _ in range(50):
-            if "exec-slow" in backend._executions:  # noqa: SLF001
+            if "exec-slow" in backend._executions:
                 break
             await asyncio.sleep(0.01)
-        assert "exec-slow" in backend._executions  # noqa: SLF001
+        assert "exec-slow" in backend._executions
 
         cancelled = await call(
             dispatcher, "chat.cancel", {"execution_id": "exec-slow"}, "req-cancel"
@@ -159,9 +162,7 @@ async def test_unknown_method_and_invalid_params(tmp_path: Path) -> None:
         assert invalid.error is not None
         assert invalid.error.code == "INVALID_PARAMS"
 
-        bad_setting = await call_raw(
-            dispatcher, "settings.update", {"history_limit": 1000}
-        )
+        bad_setting = await call_raw(dispatcher, "settings.update", {"history_limit": 1000})
         assert bad_setting.error is not None
         assert bad_setting.error.code == "INVALID_PARAMS"
     finally:
@@ -205,7 +206,7 @@ def test_protocol_rejects_version_unknown_fields_and_oversize() -> None:
     )
     assert request.method == "system.hello"
 
-    with pytest.raises(Exception):
+    with pytest.raises(ProtocolError):
         parse_request(
             json.dumps(
                 {
@@ -216,7 +217,7 @@ def test_protocol_rejects_version_unknown_fields_and_oversize() -> None:
                 }
             )
         )
-    with pytest.raises(Exception):
+    with pytest.raises(ProtocolError):
         parse_request(
             json.dumps(
                 {
@@ -243,7 +244,7 @@ def test_fail_envelope_is_structured() -> None:
 async def test_sidecar_subprocess_roundtrip(tmp_path: Path) -> None:
     env = os.environ.copy()
     env["REACTOR_DATA_DIR"] = str(tmp_path / "data")
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
+    env["PYTHONPATH"] = SOURCE_ROOT
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -265,8 +266,11 @@ async def test_sidecar_subprocess_roundtrip(tmp_path: Path) -> None:
             ).encode()
         )
         await process.stdin.drain()
-        line = await asyncio.wait_for(process.stdout.readline(), timeout=10)
-        return json.loads(line)
+        while True:
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=10)
+            response = json.loads(line)
+            if response.get("type") == "response" and response.get("id") == request_id:
+                return response
 
     try:
         hello = await request("system.hello", {}, "hello-1")

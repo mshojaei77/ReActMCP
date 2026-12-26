@@ -9,12 +9,14 @@ same service.
 import asyncio
 from reactmcp.personal import AgentTurnRunner, ChatService, PersonalStore
 
+
 async def main():
     store = PersonalStore()
     service = ChatService(store, AgentTurnRunner("reactmcp.yaml"))
     conversation_id = service.new_conversation("Morning")
     result = await service.send(conversation_id, "Summarize my recent tasks")
     print(result.reply)
+
 
 asyncio.run(main())
 ```

@@ -54,6 +54,36 @@ def test_load_config_expands_env_and_defaults(tmp_path: Path) -> None:
         config.models["default"].resolve_api_key({})
 
 
+def test_load_config_maps_compatible_ai_environment_without_storing_key(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {}, base=base_config_data())
+    env = {
+        "AI_PROVIDER": "compatible",
+        "AI_BASE_URL": "https://openrouter.ai/api/v1",
+        "AI_API_KEY": "unit-test-credential-value",
+        "AI_DEFAULT_MODEL": "configured/model-id",
+    }
+
+    config = load_config(path, env=env, load_env_file=False)
+
+    model = config.models[config.default_model]
+    assert model.provider is ModelProvider.CUSTOM
+    assert model.model == "configured/model-id"
+    assert model.resolved_base_url == "https://openrouter.ai/api/v1"
+    assert model.resolved_api_key_env == "AI_API_KEY"
+    assert "unit-test-credential-value" not in config_to_json(config)
+
+
+def test_compatible_ai_profile_requires_an_endpoint(tmp_path: Path) -> None:
+    path = write_config(tmp_path, {}, base=base_config_data())
+
+    with pytest.raises(ConfigurationError, match="AI_BASE_URL"):
+        load_config(
+            path,
+            env={"AI_PROVIDER": "compatible", "AI_DEFAULT_MODEL": "configured/model-id"},
+            load_env_file=False,
+        )
+
+
 def test_expand_env_preserves_empty_default_and_errors_when_missing() -> None:
     assert expand_env("prefix-${MISSING:-value}-suffix", {}) == "prefix-value-suffix"
     assert expand_env("${EMPTY:-default}", {"EMPTY": ""}) == "default"

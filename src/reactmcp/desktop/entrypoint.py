@@ -4,35 +4,36 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from contextlib import suppress
 from typing import Any
 
-from reactmcp.desktop.backend import Backend
 from reactmcp.desktop.dispatcher import Dispatcher
+from reactmcp.desktop.events import system_ready
 from reactmcp.desktop.protocol import (
     MAX_MESSAGE_BYTES,
+    Event,
     ProtocolError,
     Response,
-    Event,
     parse_request,
 )
 
 
 async def main() -> int:
     def emit(message: object) -> None:
-        if isinstance(message,Event):
-            sys.stdout.buffer.write(message.model_dump_json().encode()+b"\n")
+        if isinstance(message, Event):
+            sys.stdout.buffer.write(message.model_dump_json().encode() + b"\n")
             sys.stdout.buffer.flush()
 
     from reactmcp.desktop.workspace import Workspace
+
     backend = Workspace(emit=emit)
     dispatcher = Dispatcher(backend)
-    backend.register(dispatcher)
     await backend.start()
     write_lock = asyncio.Lock()
     requests: set[asyncio.Task[Any]] = set()
     shutdown = asyncio.Event()
 
-    async def send(payload: Response) -> None:
+    async def send(payload: Response | Event) -> None:
         line = payload.model_dump_json()
         async with write_lock:
             sys.stdout.buffer.write((line + "\n").encode())
@@ -47,15 +48,21 @@ async def main() -> int:
 
         try:
             response = await dispatcher.dispatch(request)
+            await send(response)
+            if request.method == "system.hello" and response.error is None:
+                await send(system_ready(await backend.health()))
         finally:
             if request.method == "system.shutdown":
                 shutdown.set()
-        await send(response)
+        if request.method == "system.hello" and response.error is None:
+            await send(system_ready(await backend.health()))
 
     async def reader() -> None:
         loop = asyncio.get_running_loop()
         while True:
-            line = await loop.run_in_executor(None, sys.stdin.buffer.readline,MAX_MESSAGE_BYTES+1)
+            line = await loop.run_in_executor(
+                None, sys.stdin.buffer.readline, MAX_MESSAGE_BYTES + 1
+            )
             if not line:
                 return
             if len(line) > MAX_MESSAGE_BYTES:
@@ -80,10 +87,8 @@ async def main() -> int:
             await asyncio.gather(*requests, return_exceptions=True)
         await backend.stop()
         reader_task.cancel()
-        try:
+        with suppress(asyncio.CancelledError, Exception):
             await reader_task
-        except (asyncio.CancelledError, Exception):
-            pass
     return 0
 
 
