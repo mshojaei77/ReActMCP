@@ -277,6 +277,19 @@ async def test_sidecar_subprocess_roundtrip(tmp_path: Path) -> None:
         assert hello["id"] == "hello-1"
         assert hello["result"]["protocol_version"] == 1
 
+        ready_events = 0
+        while True:
+            try:
+                line = await asyncio.wait_for(process.stdout.readline(), timeout=0.1)
+            except TimeoutError:
+                break
+            if not line:
+                break
+            message = json.loads(line)
+            if message.get("event") == "system.ready":
+                ready_events += 1
+        assert ready_events == 1
+
         listing = await request("chat.conversations.list", {}, "list-1")
         assert listing["result"]["conversations"] == []
 

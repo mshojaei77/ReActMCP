@@ -54,8 +54,6 @@ async def main() -> int:
         finally:
             if request.method == "system.shutdown":
                 shutdown.set()
-        if request.method == "system.hello" and response.error is None:
-            await send(system_ready(await backend.health()))
 
     async def reader() -> None:
         loop = asyncio.get_running_loop()
