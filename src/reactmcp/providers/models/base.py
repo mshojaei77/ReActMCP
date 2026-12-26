@@ -93,6 +93,8 @@ def build_chat_model(
         "streaming": streaming,
         "use_responses_api": False,
     }
+    if streaming:
+        kwargs["stream_usage"]=True
     if resolved.base_url is not None:
         kwargs["base_url"] = resolved.base_url
     if settings.temperature is not None:

@@ -52,6 +52,14 @@ dev = [
   "ruff>=0.9",
   "types-PyYAML>=6.0.12",
 ]
+desktop = [
+    "keyring>=25",
+    "markdown-it-py>=3",
+    "pillow>=11",
+    "pygments>=2",
+    "pypdf>=6",
+    "pywebview>=5,<7",
+]
 
 [project.scripts]
 reactmcp = "reactmcp.cli:main"

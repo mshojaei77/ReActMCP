@@ -158,6 +158,8 @@ class AgentRuntime:
         model_parameters: dict[str, Any] | None = None,
         approval_handler: Any = None,
         extra_secrets: Iterable[str] = (),
+        observer: Any = None,
+        instructions: str = "",
     ) -> RunResult:
         try:
             from langchain.agents import create_agent
@@ -251,6 +253,8 @@ class AgentRuntime:
             )
             discovered, failures = await manager.discover_all()
             server_failures = [failure.model_dump() for failure in failures]
+            if observer:
+                observer.discovery([s.id for s in discovered], [f.server for f in failures])
             registry = ToolRegistry(discovered)
             server_profiles = {
                 name: list(server.profiles) for name, server in config.servers.items()
@@ -321,6 +325,7 @@ class AgentRuntime:
                 config_name=chosen_model_name,
                 env=self._env,
                 require_tool_calling=True,
+                **({"streaming":True} if observer else {}),
             )
 
             policy = PermissionEngine(config.policies, execution=execution)
@@ -336,7 +341,7 @@ class AgentRuntime:
             )
             langchain_tools = build_langchain_tools(tools_available, invoker)
 
-            system_prompt = _load_system_prompt(config)
+            system_prompt = _load_system_prompt(config) + instructions
 
             # Optional tool-selection decision. It is advisory and only adds a hint
             # to the prompt; every selected tool remains available to the model.
@@ -409,7 +414,7 @@ class AgentRuntime:
             invoke_kwargs: dict[str, Any] = {
                 "input": {"messages": [{"role": "user", "content": goal_text}]},
                 "config": {
-                    "callbacks": [callback],
+                    "callbacks": [callback,observer] if observer else [callback],
                     "recursion_limit": max(25, execution.max_steps * 3 + 5),
                 },
             }
