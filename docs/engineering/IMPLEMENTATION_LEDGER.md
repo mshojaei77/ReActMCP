@@ -1,10 +1,79 @@
 # ReActor implementation ledger
 
-**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · implementation baseline `1217b42` plus the local work described below.
+**Snapshot** 2026-12-26 · `feat/reactor-desktop-m1` · WIP checkpoint `869c06e` · parent hardening checkpoint `1217b42`.
 
 Follow [AGENTS.md](../../AGENTS.md) for execution and [PLAN.md](PLAN.md) for scope, contracts and [release gates](PLAN.md#release-gates). This is the single progress record. Update affected rows after each coherent change with revision, checks, evidence level, remaining work and dependencies. Keep secrets and private payloads out of evidence.
 
 **Release state** — No verified desktop workflow or Windows installer. Start with M2 and M3 together. Restore a launchable sidecar, complete a real native handshake, then prove S01 before extending the UI. Continue M1 failure checks alongside that work.
+
+## Phase 0 — Establish the real state
+
+| Check | Status | Evidence |
+|---|---|---|
+| Read `BUILD_BRIEF.md`, `PLAN.md`, `AGENTS.md` and this ledger in full | DONE | Order and files used are recorded in the current goal session. The brief takes precedence over PLAN. |
+| Preserve and checkpoint unfinished desktop and streaming work | DONE | Initial status was on `feat/reactor-desktop-m1`, HEAD `4813c0f`, with existing desktop/streaming edits. `869c06e` records them explicitly as WIP. No reset, clean or push occurred. |
+| Scan ignored credentials, current WIP and all local Git history | DONE | `.env` matches `.gitignore:16`, is not tracked, and `git log --all -- .env` is empty. Gitleaks 8.30.1 with `--log-opts=--all --redact=100` reported three `generic-api-key` matches in test fixtures at `2be2d4fe881bf7ed95e366703b2d7041d6f6bbc1`. The fixtures were inspected with values redacted and none matched any current `.env` value or known provider-key format. The staged WIP scan reported zero findings. No credential values were printed. |
+| Record Windows build toolchain | DONE | Windows 11 Pro x64 `10.0.26300`; uv `0.5.31`; system Python `3.11.0`; project venv Python `3.12.13`; Node `24.18.0`; pnpm `11.20.0`; Rust/Cargo `1.100.1`; stable `x86_64-pc-windows-msvc`; VS 2022 Build Tools `14.44.35207`; WebView2 runtime `159.0.4402.78`. Added the Rust `rustfmt` component in the user toolchain after the first gate attempt found it absent. |
+| Exclude the Python WebView alternative from release inputs | DONE | The only alternative found was unused `pywebview` in the optional desktop extra. No source imports or Python/WebView2 host were found. Removed it with `uv remove --optional desktop pywebview --no-sync`; `uv sync --all-extras --locked` then removed `pywebview`, `bottle`, `clr-loader`, `proxy-tools` and `pythonnet`. Tauri remains the fixed host. |
+| Check `.env` names against application configuration | DONE | All 11 requested fields are populated, but several are not mapped by the runtime. Exa and Firecrawl server names match. Jina has no tool. Primary `AI_PROVIDER=compatible` and `AI_*` fields have no profile adapter; the runtime expects YAML/provider-specific variables. `DECISION_PROVIDER=openrouter` is not accepted by `DecisionsConfig`; `DECISION_*` has no OpenRouter Decisions adapter. No values were printed. |
+| Add Section 4 standing rules to `AGENTS.md` | DONE | Rules now cover shipping-only real controls, test integrity, official API docs, configured model IDs, local authority, unsafe retries, no silent hosted fallback, compatibility and ledger updates. |
+| Record full quality-gate baseline | DONE | Full-code results are in the table below. Baseline failures remain actionable and were not hidden. |
+
+### Baseline quality gates
+
+Results apply to the WIP checkpoint before removal of the unused `pywebview` extra. The post-removal all-extras lock sync succeeded. Frontend build evidence proves compilation of the starter page only.
+
+| Gate | Baseline result | Cause / scope |
+|---|---|---|
+| `uv run --all-extras ruff format --check .` | FAIL | 8 files would be reformatted, including WIP scripts, backend, protocol and tests. Existing fenced code in `docs/assistant-sessions.md` is also covered. |
+| `uv run --all-extras ruff check .` | FAIL | 32 diagnostics, 15 marked auto-fixable. Output spans new provider script and desktop code/tests. Do not apply a blanket fix without review. |
+| `uv run --all-extras mypy` | FAIL | One error at `src/reactmcp/desktop/backend.py:97`: `Path` receives `str | None`. |
+| `uv run --all-extras pytest -m "not network" -q` | FAIL | 317 passed, 2 failed. Firecrawl test expects every tool to be read-only; the sidecar subprocess exits before replying because `reactmcp.desktop.entrypoint` imports missing `reactmcp.desktop.workspace`. |
+| `pnpm --dir desktop build` | PASS | Vite `8.4.4` built the current starter greeting screen. No consumer feature or UI-to-backend integration was exercised. |
+| `cargo fmt --manifest-path desktop/src-tauri/Cargo.toml --check` | FAIL | Initially blocked because `rustfmt` was absent. After user-scope component installation, Rust formatting changes remain. |
+| `cargo check --manifest-path desktop/src-tauri/Cargo.toml` | FAIL | Tauri build rejects `opener:default` because the Rust host lacks that plugin permission. Compiler has not validated application source past this build-script error. |
+| `cargo test --manifest-path desktop/src-tauri/Cargo.toml` | FAIL | Same `opener:default` Tauri build-script failure prevents Rust tests. |
+
+### Decision log
+
+| Decision | Rationale and consequence |
+|---|---|
+| Retain Tauri 2/Rust/SolidJS as the only release host | Fixed by BUILD_BRIEF §5. No Python WebView host exists. Remove the unused Python WebView dependency from all-extras/release inputs. `uv sync --all-extras --locked` passed after removal. |
+| Preserve the v1 JSON-lines IPC and implement the negotiated v2 contract from PLAN M3 | Existing test consumers use v1. A breaking reinterpretation would violate compatibility. |
+| Preserve the two prior commits and checkpoint the WIP | Branch history remains intact. `869c06e` is not a functional or release claim. |
+| Do not push while working locally | BUILD_BRIEF §11 requires user approval before the first feature-branch push. CI on the remote Windows runner remains unavailable until that approval. |
+
+### Blockers and live-test spend
+
+- **Remote Windows CI evidence is BLOCKED** until the user supplies approval to push `feat/reactor-desktop-m1` to `origin`. No push, main update, tag or release occurred.
+- MSVC and WebView2 are installed locally. This is developer-host evidence, not clean-runner or installed-build evidence.
+- The earlier direct OpenRouter probes returned provider-reported costs totaling `$0.00004142` across completion, streaming and tool-request calls. The successful Decisions request reported `$0`. Exa, Firecrawl and Jina did not return cost metadata. Therefore total cross-provider spend and remaining headroom under the `$5` cap are **unknown**. Do not claim a precise remaining balance until account usage or billing evidence is available. The probe summary is the ignored development artifact `build/providers.json`; it is not release evidence.
+- The full file-by-file and scenario acceptance reports do not exist yet. Gate output recorded above is the Phase 0 baseline, not a release report.
+
+### Credentials and host mapping
+
+The ignored `.env` has all 11 named fields present. The existing config loader reads `.env` next to its YAML config in development, but presence alone does not map `AI_*` and `DECISION_*` to working providers. Exa and Firecrawl read their expected names. Jina has no tool. Do not mark the primary or Decisions profile operational until the application resolver accepts the exact names, keeps secrets in the backend/vault, and the installed build uses onboarding without `.env`.
+
+## Build Brief phase checklist
+
+This 14-step sequence is the execution order. Detailed component statuses and evidence are in the M1–M12 table below. Phase 3 is the pulled-forward installer spike. The installer build must remain green afterward.
+
+| Phase | Scope | Status | Exit evidence still required |
+|---|---|---|---|
+| 1 | M1 engine stabilization | PARTIAL | Fix baseline Ruff/mypy/tests; prove permission, non-retry, retry-cost, visible-error and CLI contracts. |
+| 2 | M2 native host and IPC | PARTIAL | Complete missing workspace composition, handshake, owned-process restart and clean shutdown. |
+| 3 | Packaging spike | TODO | Clean Windows runner installs the bundled runtime and passes installed `system.hello` and `system.health`. |
+| 4 | M2 streaming chat | PARTIAL | Deltas and Stop work through desktop; conversation survives application restart. |
+| 5 | M3 agent activity and approval | PARTIAL | Real runtime events plus working Allow once and Deny controls. |
+| 6 | M4 web research | PARTIAL | S02–S04 through the app; failed fetches remain absent from inspected-source claims. |
+| 7 | M5 models, Decisions and spending | PARTIAL | Settings, native Decisions request and validated per-run/daily budget enforcement. |
+| 8 | M6 conversations and memory | PARTIAL | S07, migrations, backup and restore. |
+| 9 | M7 background tasks | PARTIAL | S08 executes once through restart and missed-schedule handling. |
+| 10 | M8 integrations, files and artifacts | PARTIAL | S06 and traversal/junction/symlink refusal. |
+| 11 | M9 consumer experience | TODO | Functional controls, themes, keyboard and 100–200% scaling. |
+| 12 | M10 security and failures | PARTIAL | Every specified failure has a real test, clear message and recovery path. |
+| 13 | M11 release packaging and CI | TODO | Locked Windows CI builds installer, portable ZIP and checksums from clean checkout. |
+| 14 | M12 acceptance and documentation | TODO | S01–S12 and every publish-ready deliverable have required evidence or exact external block. |
 
 ## Current checklist
 
@@ -27,11 +96,11 @@ DONE requires implementation and the specified verification for that item. PARTI
 
 ## Evidence for the current snapshot
 
-**Source boundaries.** Paths in the table omit `src/reactmcp/` for engine modules. At inspection, `desktop/`, `src/reactmcp/desktop/`, `tests/test_desktop_protocol.py` and `scripts/` were untracked. `pyproject.toml`, `uv.lock`, `agents/runtime.py` and `providers/models/base.py` had local edits. A checkout of the baseline cannot reproduce those files or changes. The experimental Python WebView dependency does not establish a production host. M2 retains Tauri 2 with WebView2 on Windows.
+**Source boundaries.** Paths in the table omit `src/reactmcp/` for engine modules. Phase 0 checkpoint `869c06e` contains the starter Tauri files, v1 Python IPC, desktop protocol tests, `BUILD_BRIEF.md` and the bounded probe script. It is explicitly WIP and does not contain a functional consumer UI. The follow-up PyWebView removal and current ledger are recorded after the baseline.
 
 **Focused offline run.** Before the final hardening commit, the invoker, runtime, MCP, task and chat test selection produced 88 passes and six failures. After fixture and expectation changes, the six previously failing cases passed with 72 deselected in the narrower rerun. Scoped Ruff lint passed. This does not establish a clean full suite, current type check or desktop acceptance. Recheck trust and retry fixtures against both trusted and untrusted servers.
 
-**Desktop diagnostics.** Offline locked Cargo resolution lacked serde 1.0.230 in the available index. No final result is recorded for the online attempt. Rust source still shows child ownership and shutdown ordering issues. The local Python entrypoint imports a missing workspace module. Fix these before treating a dispatcher test as evidence of working IPC.
+**Desktop diagnostics.** The current online `cargo check` reaches the Tauri build script but fails because `opener:default` is declared in the capability manifest and the Rust host has no opener plugin permission. `cargo test` stops at the same build-script error. Rust source still contains child ownership and shutdown-order defects. The Python entrypoint imports a missing workspace module. The baseline `pnpm build` passes only for the starter greeting screen. Fix these before treating a dispatcher test or frontend build as IPC, desktop or release evidence.
 
 **Direct provider probes.** Prior Windows development-session observations using the configured profiles and public inputs. The local untracked `scripts/providers.py` and ignored `build/providers.json` are development evidence only. No credentials or response bodies belong in Git. These observations were not rerun for this documentation change.
 
@@ -39,7 +108,7 @@ DONE requires implementation and the specified verification for that item. PARTI
 |---|---|---|
 | OpenRouter auth, discovery and primary completion | HTTP 200 in 2,062 / 1,688 / 969 ms respectively. Five response characters, reported USD 0.00000204 for completion. | LIVE PASS for direct authentication and basic completion. Discovery advertises features, structured output still needs a schema test. |
 | DeepSeek streaming and tool request | HTTP 200 in 1,078 / 1,235 ms. Seven stream deltas and a generated `get_time` call. Reported USD 0.00000497 / 0.00003441. | LIVE PASS for direct streaming and tool-call generation. No MCP invocation or desktop proof from this probe. |
-| Perplexity decision | Saved probe shows HTTP 400 on chat completions. A separate session request to `/api/v1/decisions` returned HTTP 200 in about 998 ms, a hosted choice, probabilities, confidence about 0.733 and reported cost zero. | LIVE PASS for a direct choice only. The successful retry is session evidence, absent from the saved probe. Capture it through the adapter for S05. |
+| Perplexity decision | Saved probe shows HTTP 400 on chat completions. A separate direct request to `/api/v1/decisions` returned HTTP 200 in about 998 ms, a hosted choice, probabilities, confidence about 0.733 and reported cost zero. | LIVE PASS for a direct choice only. No production adapter invoked it. Reproduce through the adapter for S05. |
 | Exa | HTTP 200 in 1,516 ms with two source URLs. | LIVE PASS for direct search. Ranking quality and synthesis remain open. |
 | Firecrawl and Jina Reader | HTTP 200 in 1,953 / 5,781 ms with the MCP Tools title and 152,036 / 148,797 characters respectively. | LIVE PASS for direct content retrieval. Metadata completeness, quality and integration still require S03. |
 

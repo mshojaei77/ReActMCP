@@ -58,7 +58,6 @@ desktop = [
     "pillow>=11",
     "pygments>=2",
     "pypdf>=6",
-    "pywebview>=5,<7",
 ]
 
 [project.scripts]
